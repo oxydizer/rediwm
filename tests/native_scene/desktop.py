@@ -277,7 +277,7 @@ def window_menu(ui, identity):
     return [row["id"] for row in menu["rows"]]
 
 
-def exercise_window_menu(ipc, identity, window, left, top, area):
+def exercise_window_menu(ipc, identity, window, left, top):
     from ui_driver import UIDriver
     ui = UIDriver(ipc)
     show_menu, invalid_menu = 0x115, 0x116
@@ -295,15 +295,17 @@ def exercise_window_menu(ipc, identity, window, left, top, area):
         ui.client_click(identity, {"menu": action})
         wait_for(lambda: window_menu(ui, identity) is None, "XDG menu stayed open")
 
-    choose("maximize")
-    window.expect(f"configure {round(area['w'])} {round(area['h'])} maximized")
-    ipc.move_cursor(left + 1, top + 1)
-    choose("unmaximize")
-    window.expect("configure 18 14 settled")
-    ipc.move_cursor(left + 1, top + 1)
+    def on_top():
+        return any(row["app_id"] == target["app_id"] and row.get("is_always_on_top") for row in ipc.get_windows())
+
+    target = next(row for row in ipc.get_windows() if row["is_focused"])
+    for wanted in (True, False):
+        choose("always_on_top")
+        wait_for(lambda: on_top() == wanted, "Always on Top did not change")
+        ipc.move_cursor(left + 1, top + 1)
     choose("close")
     window.expect("close requested")
-    print("XDG window menu passed: invalid serial, maximize, restore and close")
+    print("XDG window menu passed: invalid serial, Always on Top and close")
 
 
 def exercise_taskbar(ipc, identity, client):
@@ -342,21 +344,23 @@ def exercise_taskbar(ipc, identity, client):
     # while minimized. Escape must return keyboard focus without acting.
     secondary = 0x111
     ui.client_click(identity, chip["id"], button=secondary)
-    wait_for(lambda: window_menu(ui, identity) == ["minimize", "maximize", "close"],
+    rows = ["always_on_top", "close", "force_close"]
+    wait_for(lambda: window_menu(ui, identity) == rows,
              "taskbar window actions missing")
     ipc.key_down_up(1)
     wait_for(lambda: window_menu(ui, identity) is None, "Escape did not dismiss window actions")
     client.expect("focus 0")
     assert visible()
+    ui.client_click(identity, chip["id"])
+    wait_for(lambda: not visible(), "the taskbar did not minimize the target")
     ui.client_click(identity, chip["id"], button=secondary)
-    ui.client_click(identity, {"menu": "minimize"})
-    wait_for(lambda: not visible(), "menu did not minimize the target")
-    ui.client_click(identity, chip["id"], button=secondary)
-    wait_for(lambda: window_menu(ui, identity) == ["restore", "close"],
-             "minimized target did not offer Restore")
-    ipc.key_down_up(102)  # Home
+    wait_for(lambda: window_menu(ui, identity) == rows, "a minimized target has other actions")
+    ipc.key_down_up(108)  # Down
     ipc.key_down_up(28)  # Enter
-    wait_for(visible, "keyboard menu action did not restore the target")
+    wait_for(lambda: window_menu(ui, identity) is None, "the keyboard did not choose a row")
+    assert not visible(), "Always on Top restored a minimized window"
+    ui.client_click(identity, chip["id"])
+    wait_for(visible, "the taskbar did not restore the target")
     client.expect("focus 0")
     work = ui.client_snapshot(identity)["viewport"]
     assert 0 < work["h"] < box["height"], work

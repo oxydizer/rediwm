@@ -35,9 +35,13 @@ pub const renderer = if (@hasDecl(c, "gles_start")) struct {
     }
 };
 
+fn ownOpacity(view: *const View) f32 {
+    return if (view.peeked) view.own_opacity else view.item.content.opacity;
+}
+
 fn belongsTo(view: *const View, window: *c.struct_surface) bool {
     var surface = view.surface;
-    if (surface == null or surface.*.root != window or view.item.content.opacity == 0) return false;
+    if (surface == null or surface.*.root != window or ownOpacity(view) == 0) return false;
     while (surface.*.parent != null) surface = surface.*.parent;
     return surface == window;
 }
@@ -48,13 +52,16 @@ export fn compose_window(window: *c.struct_surface, target: ?*Image, box: Box) b
     var views = Views.init(&window.server.*.stack);
     while (views.next()) |view| {
         if (!belongsTo(view, window)) continue;
-        if (view.item.clip != null and view.item.clip.*.sector.radii[1] != 0) return false;
+        if (!frame_clip.supported(view.item.clip) or (view.item.clip != null and view.item.clip.*.sector.radii[1] != 0)) return false;
         const x = @as(i64, view.box.x) - box.x;
         const y = @as(i64, view.box.y) - box.y;
         const width = view.box.width;
         const height = view.box.height;
         if (x >= box.width or y >= box.height or x <= -@as(i64, width) or y <= -@as(i64, height)) continue;
         const source: Box = .{ .width = width, .height = height };
+        const drawn = view.item.content.opacity;
+        view.item.content.opacity = ownOpacity(view);
+        defer view.item.content.opacity = drawn;
         if (!views_render.composite(view, target, source, .{ .x = @intCast(x), .y = @intCast(y), .width = width, .height = height }, frame_clip.translate(frame_clip.logical(view.item.clip), box.x, box.y))) return false;
     }
     return true;
@@ -81,9 +88,20 @@ fn render(data: ?*anyopaque) callconv(.c) void {
         if (server.damage.width != 0) server.idle_damaged +|= 1;
     }
     const direct = if (server.render_direct) |scanout| scanout(server) else false;
-    if (!direct and server.damage.width != 0 and !renderer.frame(server)) views_render.software_frame(server);
+    if (!direct and server.damage.width != 0 and !renderer.frame(server)) {
+        // Only this renderer can draw a Cover Flow row. Lay the switcher out
+        // without it before the first frame of the other one.
+        if (server.switcher_lost) |lost| {
+            server.switcher_lost = null;
+            lost(server.seat);
+            server.full_repaint = true;
+            return repaint(server);
+        }
+        views_render.software_frame(server);
+    }
     // A callback, cursor, capture or lock can still need publication.
     if (server.failed != 0) return;
+    if (server.switcher_frame) |row| row(server.seat, c.ROW_DRAWN, 0);
     if (server.publish.?(server)) return c.schedule_callbacks(server);
     perror("publish native output");
     c.desktop_session_failed(server);
@@ -106,9 +124,10 @@ export fn repaint(server: *Server) void {
     c.desktop_order(server);
     @import("native_snap_preview.zig").snap_preview_sync(server);
     if (server.drag_icon != null) c.rediwm_node_raise_to_top(&server.drag_icon.*.tree.*.node);
+    if (server.tab_ghost != null) c.rediwm_node_raise_to_top(&server.tab_ghost.*.buffer.*.node);
     c.tree_stack(server);
     if (!views_render.render_layout_scene(server)) return c.desktop_session_failed(server);
-    @import("native_auto_layout.zig").desktop_layout_sync(server);
+    @import("native_auto_layout.zig").paint(server);
     c.cull_covered(server);
     if (server.ime_order == null) c.capture_sync(server);
     const pair = @import("native_pair_presentation.zig");
@@ -124,6 +143,7 @@ export fn repaint(server: *Server) void {
         if (server.sync_focus) |sync| sync(server.seat);
         if (server.ime_order == null) c.capture_sync(server);
     }
+    @import("native_auto_layout.zig").follow(server);
     // IME candidates belong to the *confirmed* focused text field. Resolve
     // them after focus and surface geometry, before rendering or capture.
     // The second bounded pass also retires a popup hidden by focus sync.
@@ -131,6 +151,7 @@ export fn repaint(server: *Server) void {
         for (0..2) |pass| {
             if (!order(server)) break;
             if (server.drag_icon != null) c.rediwm_node_raise_to_top(&server.drag_icon.*.tree.*.node);
+            if (server.tab_ghost != null) c.rediwm_node_raise_to_top(&server.tab_ghost.*.buffer.*.node);
             c.tree_stack(server);
             if (!views_render.render_layout_scene(server)) return c.desktop_session_failed(server);
             c.cull_covered(server);

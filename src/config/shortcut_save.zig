@@ -1,6 +1,8 @@
 //! Persist the effective bindings, including inherited defaults. A noop at the
 //! previous key prevents the loader from restoring an inherited binding.
 const std = @import("std");
+const config_path = @import("path.zig");
+const readConfig = config_path.read;
 const loader = @import("loader.zig");
 const keys = @import("keybinds.zig");
 const command_table = @import("shortcut_command_table.zig");
@@ -427,12 +429,7 @@ pub fn saveSlot(
     defer arena.deinit();
     const scratch = arena.allocator();
 
-    const original = try std.Io.Dir.cwd().readFileAlloc(
-        io,
-        cfg.path,
-        scratch,
-        .limited(1 << 20),
-    );
+    const original = try readConfig(scratch, cfg.path);
     var current = try loader.parse(scratch, original, cfg.path);
     defer current.deinit();
     current.compositor.desktop_mode = mode;
@@ -478,7 +475,7 @@ pub fn saveSlot(
         slot,
         replacement,
     );
-    try writeConfig(scratch, io, cfg.path, result);
+    try writeConfig(scratch, io, cfg.path, result, original);
 }
 
 pub fn saveMode(a: std.mem.Allocator, io: std.Io, path: []const u8, binds: []const keys.Keybind, index: ?usize, replacement: keys.Keybind, mode: loader.DesktopMode, command: ?CommandSnapshot) !void {
@@ -493,12 +490,7 @@ pub fn saveReset(a: std.mem.Allocator, io: std.Io, cfg: *const loader.Config, mo
     defer arena.deinit();
     const scratch = arena.allocator();
 
-    const original = try std.Io.Dir.cwd().readFileAlloc(
-        io,
-        path,
-        scratch,
-        .limited(1 << 20),
-    );
+    const original = try readConfig(scratch, path);
     var old = try loader.parse(scratch, original, path);
     defer old.deinit();
     old.compositor.desktop_mode = mode;
@@ -569,12 +561,12 @@ pub fn saveReset(a: std.mem.Allocator, io: std.Io, cfg: *const loader.Config, mo
     }
 
     if (changes.len == 0 and !removed_metadata) return;
-    try writeConfig(scratch, io, path, result);
+    try writeConfig(scratch, io, path, result, original);
 }
 
 fn saveChanges(a: std.mem.Allocator, io: std.Io, path: []const u8, binds: []const keys.Keybind, changes: []const keys.Keybind, mode: loader.DesktopMode, command: ?CommandSnapshot) !void {
     if (path.len == 0) return error.NoConfigPath;
-    const original = try std.Io.Dir.cwd().readFileAlloc(io, path, a, .limited(1 << 20));
+    const original = try readConfig(a, path);
     defer a.free(original);
     var old = try loader.parse(a, original, path);
     defer old.deinit();
@@ -588,7 +580,7 @@ fn saveChanges(a: std.mem.Allocator, io: std.Io, path: []const u8, binds: []cons
     }
     const result = try patchBindings(a, original, binds, changes, mode);
     defer a.free(result);
-    try writeConfig(a, io, path, result);
+    try writeConfig(a, io, path, result, original);
 }
 
 pub fn saveCustomCommand(a: std.mem.Allocator, io: std.Io, cfg: *const loader.Config, id: []const u8, command: ?[]const u8) !void {
@@ -597,7 +589,7 @@ pub fn saveCustomCommand(a: std.mem.Allocator, io: std.Io, cfg: *const loader.Co
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
     const scratch = arena.allocator();
-    const original = try std.Io.Dir.cwd().readFileAlloc(io, path, scratch, .limited(1 << 20));
+    const original = try readConfig(scratch, path);
     var old = try loader.parse(a, original, path);
     defer old.deinit();
     const snapshot: CommandSnapshot = .{ .id = id, .text = cfg.shortcut_commands.get(id) };
@@ -622,7 +614,7 @@ pub fn saveCustomCommand(a: std.mem.Allocator, io: std.Io, cfg: *const loader.Co
     }
 
     const result = try patchCustomCommand(scratch, original, &old, id, command);
-    try writeConfig(a, io, path, result);
+    try writeConfig(a, io, path, result, original);
 }
 
 fn sameBindings(first: []const keys.Keybind, second: []const keys.Keybind) bool {
@@ -654,24 +646,11 @@ fn patchCustomCommand(a: std.mem.Allocator, original: []const u8, cfg: *const lo
     return command_table.patch(a, patched, id, command);
 }
 
-fn writeConfig(a: std.mem.Allocator, io: std.Io, path: []const u8, result: []const u8) !void {
-    if (result.len > 1 << 20) return error.ConfigTooLarge;
+fn writeConfig(a: std.mem.Allocator, io: std.Io, path: []const u8, result: []const u8, original: []const u8) !void {
+    if (result.len > config_path.max_bytes) return error.ConfigTooLarge;
     var checked = try loader.parse(a, result, path);
     defer checked.deinit();
-    const stat = try std.Io.Dir.cwd().statFile(io, path, .{});
-    // A stale file from an interrupted previous write must not block future
-    // saves. Exclusive creation still protects against accidental collisions.
-    var nonce_bytes: [8]u8 = undefined;
-    io.random(&nonce_bytes);
-    const nonce = std.mem.readInt(u64, &nonce_bytes, .little);
-    const tmp = try std.fmt.allocPrint(a, "{s}.shortcuts-{x}.tmp", .{ path, nonce });
-    defer a.free(tmp);
-    const file = try std.Io.Dir.cwd().createFile(io, tmp, .{ .exclusive = true, .permissions = stat.permissions });
-    defer file.close(io);
-    defer std.Io.Dir.cwd().deleteFile(io, tmp) catch {};
-    try file.writeStreamingAll(io, result);
-    try file.sync(io);
-    try std.Io.Dir.rename(.cwd(), tmp, .cwd(), path, io);
+    try config_path.replace(a, io, path, config_path.save_suffix, result, original);
 }
 
 test "factory close window slots follow desktop mode defaults" {

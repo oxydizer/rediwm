@@ -10,6 +10,20 @@ const rail_widget = @import("widgets/title_rail.zig");
 const Rect = window_chrome.Rect;
 const frame_ring = @import("frame_ring.zig");
 
+/// How far a titlebar's icon and title keep in from the left, and its controls
+/// from the right, of an outline's cut ends, over the rows they occupy.
+pub fn controlInsets(outline: ?window_shape.Resolved, width: i32, titlebar: i32, metrics: window_chrome.Metrics) window_shape.Insets {
+    const polygon = outline orelse return .{};
+    const bar: f64 = @floatFromInt(titlebar);
+    const band: f64 = @floatFromInt(metrics.length(34));
+    var insets = window_shape.rowInsets(polygon, @floatFromInt(width), @max(0, (bar - band) / 2), @min(bar, (bar + band) / 2));
+    if (theme.global.chrome_control_offset_y == 0) return insets;
+    // The icon stays centered while controls may sit lower under a cut corner.
+    const control = window_chrome.controlRectFor(width, .close, metrics);
+    insets.right = window_shape.rowInsets(polygon, @floatFromInt(width), @floatFromInt(control.y), @floatFromInt(control.y + control.h)).right;
+    return insets;
+}
+
 pub const CloseLayout = struct {
     width: i32,
     height: i32,

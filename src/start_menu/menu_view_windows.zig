@@ -29,6 +29,20 @@ pub const ActionRow = struct {
     label: []const u8,
 };
 
+/// What an opened app offers besides its windows. `move_to`: the workspace in
+/// view, when some of them are elsewhere. `split`: one of them is in a split.
+pub fn actionRows(a: Allocator, move_to: ?u32, split: bool) ![]ActionRow {
+    var rows: std.ArrayList(ActionRow) = .empty;
+    try rows.append(a, .{ .action = .new_window, .label = i18n.tr("Open New Window") });
+    if (move_to) |number| try rows.append(a, .{
+        .action = .move_here,
+        .label = try i18n.allocPrint(a, i18n.tr("Move to Workspace {number}"), .{ .number = number }),
+    });
+    if (split) try rows.append(a, .{ .action = .toggle_split, .label = i18n.tr("Toggle Split") });
+    try rows.append(a, .{ .action = .close_all, .label = i18n.tr("Close All Windows") });
+    return rows.toOwnedSlice(a);
+}
+
 pub const Callback = *const fn (owner: ?*anyopaque, id: usize) void;
 
 pub const Callbacks = struct {

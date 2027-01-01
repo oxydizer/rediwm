@@ -42,6 +42,7 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
     keyboard.noteShellKey(event_keycode, state);
     if (keyboard.server.locker != null and @import("../input/text_input.zig").isVirtual(keyboard.device)) return;
     @import("../startup.zig").markFirstInput();
+    if (state == .pressed) @import("../show_desktop.zig").endPeek(server);
 
     if (keyboard.server.idle) |idle_mgr| {
         if (idle_mgr.interceptWakeKey(event_keycode, state)) {
@@ -659,6 +660,7 @@ fn canToggleStart(keyboard: *Keyboard) bool {
 pub fn handleDestroy(listener: *wl.Listener(*wlr.InputDevice), _: *wlr.InputDevice) void {
     const keyboard: *Keyboard = @fieldParentPtr("destroy", listener);
     keyboard.server.prompt_capture.removed(keyboard.device);
+    if (@import("../input/devices.zig").heard(keyboard.device)) keyboard.server.sounds.deviceChanged(false);
     if (keyboard.server.input.start_key) |key| {
         if (key.owner == keyboard) keyboard.server.input.start_key = null;
     }

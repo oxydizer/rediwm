@@ -183,8 +183,8 @@ pub fn delete(a: A, io: Io, env: std.process.Environ, id: []const u8) !void {
 }
 
 /// The ID of the active theme in `config.toml` (`[theme] base`), or null.
-pub fn activeBase(a: A, io: Io, config_path: []const u8) ?[]const u8 {
-    const bytes = Io.Dir.cwd().readFileAlloc(io, config_path, a, .limited(1 << 20)) catch return null;
+pub fn activeBase(a: A, _: Io, config_path: []const u8) ?[]const u8 {
+    const bytes = @import("config").path.read(a, config_path) catch return null;
     var in_theme = false;
     var lines = std.mem.splitScalar(u8, bytes, '\n');
     while (lines.next()) |raw| {

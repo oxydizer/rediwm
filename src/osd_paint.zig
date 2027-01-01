@@ -1,6 +1,7 @@
 const i18n = @import("i18n");
 const std = @import("std");
 const ui = @import("ui");
+const app_float = @import("app_float.zig");
 const Profile = @import("power_profiles.zig").Profile;
 const UndoKind = @import("undo.zig").Kind;
 
@@ -14,14 +15,13 @@ pub fn textNotice(kind: Kind) bool {
 /// "Firefox will open floating": shown only to the user who just chose it,
 /// the one place the app's name appears (`auto_tiling.applyAppChoice`).
 pub const AppChoice = struct {
-    action: Action = .forget,
+    action: app_float.Action = .forget,
     name: [max_name]u8 = @splat(0),
     name_len: u8 = 0,
 
-    pub const Action = enum { float, tile, forget };
     const max_name = 96;
 
-    pub fn init(action: Action, name: []const u8) AppChoice {
+    pub fn init(action: app_float.Action, name: []const u8) AppChoice {
         var choice: AppChoice = .{ .action = action };
         const length = utf8Prefix(name, max_name);
         @memcpy(choice.name[0..length], name[0..length]);
@@ -32,8 +32,8 @@ pub const AppChoice = struct {
     pub fn label(self: *const AppChoice, buffer: []u8) []const u8 {
         const app = self.name[0..self.name_len];
         return switch (self.action) {
-            .float => i18n.fmt(buffer, i18n.tr("{app} will open floating"), .{ .app = app }) catch app,
-            .tile => i18n.fmt(buffer, i18n.tr("{app} will open tiled"), .{ .app = app }) catch app,
+            .always_float => i18n.fmt(buffer, i18n.tr("{app} will open floating"), .{ .app = app }) catch app,
+            .always_tile => i18n.fmt(buffer, i18n.tr("{app} will open tiled"), .{ .app = app }) catch app,
             .forget => i18n.tr("Saved choice removed"),
         };
     }

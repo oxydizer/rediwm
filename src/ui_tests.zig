@@ -99,6 +99,7 @@ test {
     _ = @import("ui").anim;
     _ = @import("taskbar/battery.zig");
     _ = @import("taskbar/shape.zig");
+    _ = @import("taskbar/window_menu_model.zig");
     _ = @import("taskbar/geometry_model.zig");
     _ = @import("switcher/preview_geometry.zig");
     _ = @import("world/panorama_model.zig");
@@ -156,6 +157,7 @@ test {
     _ = @import("commit_refresh.zig");
     _ = @import("config").keybinds;
     _ = @import("osd_paint.zig");
+    _ = @import("published_tabs.zig");
     _ = @import("osd.zig");
     _ = @import("power_profiles.zig");
     _ = @import("brightness.zig");
@@ -182,6 +184,7 @@ test {
     _ = @import("session/settings_portal.zig");
     _ = @import("night_light/color.zig");
     _ = @import("config").schedule;
+    _ = @import("night_light/plan.zig");
     _ = @import("night_light/solar.zig");
     _ = @import("notifications_tests.zig");
     _ = @import("notifications/center_model.zig");

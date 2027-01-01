@@ -179,3 +179,40 @@ test "Classic cover-flow interpolates the widths of adjacent previews" {
     const area = stage(.{ .x = 0, .y = 0, .width = 1920, .height = 1080 });
     try std.testing.expectEqual(fit(area, 16, 10), previewSize(area, false, 1920, 1080));
 }
+
+pub const reflection = 0.3;
+pub const reflection_gap = 0.012;
+pub const reflection_depth = 0.5;
+
+/// The selected window's icon, title and app below the row.
+pub const label_width = 640;
+pub const label_height = 52;
+pub const icon_size = 40;
+pub const label_gap = 8;
+
+/// The top of the label, icon first.
+pub fn labelTop(on: Stage) f64 {
+    return on.eye_y + on.card_height / 2 + on.card_height * 0.12;
+}
+
+/// Icon and names, centered under the row and no wider than `area`.
+pub fn labelBox(comptime Rect: type, on: Stage, area: Rect) Rect {
+    const width = @min(label_width, area.width);
+    const x: i32 = @intFromFloat(@round(on.center_x - label_width / 2));
+    return .{ .x = x + @divTrunc(label_width - width, 2), .y = @intFromFloat(@round(labelTop(on))), .width = width, .height = icon_size + label_gap + label_height };
+}
+
+pub fn next(index: usize, count: usize, reverse: bool) usize {
+    return if (reverse) (index + count - 1) % count else (index + 1) % count;
+}
+
+// Ties keep the earlier MRU index, exactly as Classic's cursor scan.
+pub const Hit = struct {
+    index: ?usize = null,
+    depth: f32 = std.math.inf(f32),
+
+    pub fn consider(self: *Hit, i: usize, q: Quad, x: f64, y: f64) void {
+        if (q.opacity <= 0 or !q.contains(x, y) or q.depth >= self.depth) return;
+        self.* = .{ .index = i, .depth = q.depth };
+    }
+};

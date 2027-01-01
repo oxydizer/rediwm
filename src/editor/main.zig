@@ -21,6 +21,7 @@ const client_window = @import("client_window.zig");
 const client_input = @import("client_input.zig");
 const client_render = @import("client_render.zig");
 const client_lifecycle = @import("client_lifecycle.zig");
+const client_kinetic = @import("client_kinetic.zig");
 const a = std.heap.c_allocator;
 
 // The fallback client-side header owns the menu and window controls.
@@ -73,6 +74,8 @@ pub const Client = struct {
     xkb_context: ?*c.xkb_context = null,
     xkb_state: ?*c.xkb_state = null,
     key_repeat: key_repeat.KeyRepeat = .{},
+    momentum: @import("app_kit").touchpad_momentum.Client = .{},
+    kinetic_target: client_kinetic.Target = .{},
     app: app_mod.App,
     caret_state: ?app_mod.App.CaretState = null,
     clipboard: @import("clipboard.zig").Clipboard = undefined,
@@ -232,6 +235,10 @@ pub fn run(init: std.process.Init, paths: []const [:0]const u8, instance: *@impo
                 const wait: c_int = @intCast(tick - @mod(poll_now, tick));
                 timeout = if (timeout < 0) wait else @min(timeout, wait);
             }
+            if (window.momentum.coasting()) if (window.momentum.timeoutMs(platform.clock.monotonicNs())) |wait| {
+                const ms: c_int = @intCast(@min(wait, 60_000));
+                timeout = if (timeout < 0) ms else @min(timeout, ms);
+            };
             timeout = window.app.caret.timeout(poll_now, window.clipboard.timeout(timeout));
         }
         if (windows.items[0].app.draftTimeout(poll_now)) |wait| {
@@ -248,7 +255,10 @@ pub fn run(init: std.process.Init, paths: []const [:0]const u8, instance: *@impo
         if (display.dispatchPending() != .SUCCESS) return error.DisplayFailed;
         if (fds[2].revents & c.POLLIN != 0) windows.items[0].app.drainDrafts();
         if (fds[3].revents & c.POLLIN != 0) if (settings_watch) |*watch| if (watch.poll()) {
-            for (windows.items) |window| window.app.dirty = true;
+            for (windows.items) |window| {
+                client_kinetic.interrupt(window);
+                window.app.dirty = true;
+            }
         };
         if (fds[1].revents & c.POLLIN != 0) {
             var request_buf: [16384]u8 = undefined;
@@ -261,6 +271,7 @@ pub fn run(init: std.process.Init, paths: []const [:0]const u8, instance: *@impo
                     for (windows.items) |window| {
                         if (window.app.focused) target = window;
                     }
+                    client_kinetic.interrupt(target);
                     const valid = std.fs.path.isAbsolute(req.path) and std.mem.indexOfScalar(u8, req.path, 0) == null;
                     const compares = req.compare.len > 0 and std.fs.path.isAbsolute(req.compare) and std.mem.indexOfScalar(u8, req.compare, 0) == null;
                     if (req.path.len == 0) target.app.newTab() catch {} else if (valid and compares) target.app.openComparing(req.path, req.compare, if (req.compare_label.len > 0) req.compare_label else std.fs.path.basename(req.compare)) else if (valid) target.app.open(req.path);

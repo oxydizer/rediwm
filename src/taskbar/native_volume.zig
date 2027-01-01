@@ -413,6 +413,7 @@ fn volumeChanged(value: ?*anyopaque, id: usize, level: f32) void {
     if (id == view.output_id) {
         const index = audio.defaultDevice(self.snapshot.outputs()) orelse return;
         const device = &self.snapshot.sinks[index];
+        self.service.?.outputAsked();
         manager.setDisplayedOutputVolume(device.index, device.name(), level);
     } else manager.setInputVolume(level);
 }
@@ -425,6 +426,7 @@ fn muteDevice(value: ?*anyopaque, id: usize) void {
     const devices = if (id == view.output_id) self.snapshot.outputs() else self.snapshot.inputs();
     const selected = audio.defaultDevice(devices) orelse return;
     const device = &devices[selected];
+    if (id == view.output_id) self.service.?.outputAsked();
     manager.toggleDisplayedMute(id == view.input_id, device.index, device.name());
 }
 

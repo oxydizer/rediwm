@@ -78,6 +78,7 @@ pub fn applyReveal(bar: *Self, now_ms: i64) void {
     bar.app_tray_node.setOpacity(progress);
     bar.capture_node.setOpacity(progress);
     bar.battery_node.setOpacity(progress);
+    bar.lip_node.setOpacity(progress);
     glass.Effect.configure(bar.glass_effect, Taskbar.barRadius(), progress);
 }
 

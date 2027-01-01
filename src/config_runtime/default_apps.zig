@@ -29,10 +29,10 @@ pub fn find(entries: []const apps.AppEntry, id: []const u8) ?*const apps.AppEntr
 }
 
 /// Returned strings belong to the caller's launch arena.
-pub fn load(a: std.mem.Allocator, io: std.Io, env: std.process.Environ) Preferences {
+pub fn load(a: std.mem.Allocator, _: std.Io, env: std.process.Environ) Preferences {
     const path = @import("config").path.resolvePath(env, a) catch return .{};
     defer a.free(path);
-    const bytes = std.Io.Dir.cwd().readFileAlloc(io, path, a, .limited(1 << 20)) catch return .{};
+    const bytes = @import("config").path.read(a, path) catch return .{};
     defer a.free(bytes);
     var result: Preferences = .{};
     var section = false;

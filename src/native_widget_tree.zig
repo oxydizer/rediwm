@@ -145,6 +145,56 @@ fn taskbar(bar: *const Bar, bounds: c.struct_rediwm_snap, nodes: *Nodes, a: A) !
     }
 }
 
+/// The buttons Clint painted in a window's titlebar; none if it has no titlebar.
+fn titlebarControls(scene: *c.struct_server, nodes: *Nodes, a: A, id: u64) !void {
+    if (scene.locker != null) return error.SessionLocked;
+    const band = @import("native_band.zig");
+    var surfaces = @import("native_resource.zig").Surfaces.init(&scene.surfaces);
+    while (surfaces.next()) |surface| {
+        if (surface.map_id != id or surface.root != surface) continue;
+        const frame = band.displayedFrame(surface) orelse return;
+        var storage: [3]band.Control = undefined;
+        for (band.controls(surface, &storage)) |item| {
+            const name = @tagName(item.kind);
+            try nodes.append(a, .{
+                .id = nodes.items.len + 1,
+                .role = "button",
+                .name = name,
+                .path = try std.fmt.allocPrint(a, "window/{d}/{s}", .{ id, name }),
+                .box = .{ .x = item.box.x - frame.box.x, .y = item.box.y - frame.box.y, .width = item.box.width, .height = item.box.height },
+                .global_box = .{ .x = item.box.x, .y = item.box.y, .width = item.box.width, .height = item.box.height },
+            });
+        }
+        var tabs: band.TabStorage = undefined;
+        const shown = band.strip(surface, &tabs) orelse return;
+        const layout = shown.layout;
+        for (shown.strip.tabs[layout.first..][0..layout.count], 0..) |tab, i| {
+            try titlebarPart(nodes, a, id, shown.frame, try std.fmt.allocPrint(a, "tab/{d}", .{tab.id}), tab.title, layout.tab(i), tab.active);
+            try titlebarPart(nodes, a, id, shown.frame, try std.fmt.allocPrint(a, "tab/{d}/close", .{tab.id}), "Close tab", layout.close(i), false);
+        }
+        if (layout.leading) |part| try titlebarPart(nodes, a, id, shown.frame, "tab_leading", "App menu", part, false);
+        try titlebarPart(nodes, a, id, shown.frame, "tab_new", "New tab", layout.plus, false);
+        if (layout.previous) |part| try titlebarPart(nodes, a, id, shown.frame, "tab_previous", "Previous tab", part, false);
+        if (layout.next) |part| try titlebarPart(nodes, a, id, shown.frame, "tab_next", "Next tab", part, false);
+        return;
+    }
+    return error.UnknownWindow;
+}
+
+fn titlebarPart(nodes: *Nodes, a: A, id: u64, frame: c.struct_rediwm_snap, name: []const u8, label: []const u8, part: anytype, selected: bool) !void {
+    const box: p.RectData = .{ .x = @intFromFloat(@round(part.x)), .y = @intFromFloat(@round(part.y)), .width = @intFromFloat(@round(part.w)), .height = @intFromFloat(@round(part.h)) };
+    try nodes.append(a, .{
+        .id = nodes.items.len + 1,
+        .role = "button",
+        .name = name,
+        .path = try std.fmt.allocPrint(a, "window/{d}/{s}", .{ id, name }),
+        .label = try a.dupe(u8, label),
+        .box = box,
+        .global_box = .{ .x = frame.x + box.x, .y = frame.y + box.y, .width = box.width, .height = box.height },
+        .is_focused = selected,
+    });
+}
+
 const Ready = union(enum) {
     taskbar: c.struct_rediwm_snap,
     menu: struct { view: Retained, bounds: c.struct_rediwm_snap },
@@ -172,6 +222,10 @@ pub fn settled(scene: *c.struct_server, bar: *Bar, panel: []const u8) !void {
 
 pub fn query(scene: *c.struct_server, bar: *Bar, a: A, panel: []const u8) !p.Response {
     var nodes: Nodes = .empty;
+    if (std.mem.startsWith(u8, panel, "window/")) {
+        try titlebarControls(scene, &nodes, a, std.fmt.parseInt(u64, panel["window/".len..], 10) catch return error.Unsupported);
+        return .{ .ok = .{ .widget_tree = .{ .panel = panel, .widgets = nodes.items } } };
+    }
     switch (try ready(scene, bar, panel)) {
         .taskbar => |bounds| try taskbar(bar, bounds, &nodes, a),
         .menu => |menu| try walk(menu.view, menu.bounds, &nodes, a, panel),

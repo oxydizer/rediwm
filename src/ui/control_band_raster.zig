@@ -53,6 +53,9 @@ pub const Memo = struct {
     disabled_color: [4]f32,
 
     /// This memo as one strip sees it: segment states off that strip drop out.
+    /// Fills the content corners outside the inner curve.
+    backing: ?[4]f32 = null,
+
     pub fn forEdge(memo: Memo, edge: Edge) Memo {
         var seen = memo;
         const shown = SlotSet.initMany(&stripSlots(edge));
@@ -100,19 +103,34 @@ pub fn nativeRimStrips(width: i32, height: i32, depth: i32, radius: f32) [8]Rect
     };
 }
 
+/// As `nativeRimStrips` round a polygon. Its outline can run anywhere inside
+/// the frame, so four strips inside the client box, `ring` deep past its
+/// furthest cut, take the place of the corner patches.
+pub fn nativePolygonStrips(width: i32, height: i32, depth: i32, ring: i32, polygon: window_shape.Resolved) [8]Rect {
+    const outside = frame_ring.partition(Rect, width, height, depth, 1);
+    const reach = @max(0, frame_ring.reach(width, height, 0, ring, polygon) - depth);
+    var inside = frame_ring.partition(Rect, @max(0, width - 2 * depth), @max(0, height - 2 * depth), reach, 0);
+    for (&inside) |*box| {
+        box.x += depth;
+        box.y += depth;
+    }
+    return outside ++ inside;
+}
+
 fn outsideClient(memo: Memo, box: Rect) bool {
     const d = memo.border;
     return box.x + box.w <= d or box.x >= memo.width - d or
         box.y + box.h <= d or box.y >= memo.height - d;
 }
 
-/// `pixels` is `width` × `height` device pixels covering `box`.
+/// `pixels` is `width` × `height` device pixels covering `box`. With a backing
+/// the band also curves round the content's corners, which it covers.
 pub fn paintPixels(pixels: []u32, width: usize, height: usize, memo: Memo, polygon: ?window_shape.Resolved, box: Rect) void {
-    paintWithCorners(pixels, width, height, memo, polygon, box, false);
+    paintWithCorners(pixels, width, height, memo, polygon, box, memo.backing != null);
 }
 
-// Clint's physical rim includes small client corner patches. Preserve that
-// coverage only for nativeRim; Classic keeps its existing logical band slots.
+// Both desktops' rims include small client corner patches. A preview card
+// keeps the logical band slots. Clint's rim paints its own backing.
 fn paintWithCorners(pixels: []u32, width: usize, height: usize, memo: Memo, polygon: ?window_shape.Resolved, box: Rect, extend_corner: bool) void {
     @memset(pixels, 0);
     const scale = memo.scale;
@@ -150,6 +168,12 @@ fn paintWithCorners(pixels: []u32, width: usize, height: usize, memo: Memo, poly
             const px = (@as(f32, @floatFromInt(dx)) + 0.5) / scale + @as(f32, @floatFromInt(box.x));
             const distance = outline(polygon, memo, px, py);
             const depth = -distance;
+            if (memo.backing) |backing| if (polygon == null and px >= border and py >= border and
+                px < @as(f32, @floatFromInt(memo.width)) - border and py < @as(f32, @floatFromInt(memo.height)) - border)
+            {
+                const covered = 1 - sdf.coverage((distance + border) * scale);
+                if (covered > 0) band_ink.blend(&pixels[dy * width + dx], backing, covered);
+            };
             const coverage = sdf.coverage((@abs(depth - middle) - half) * scale);
             if (coverage <= 0) continue;
             const slot = chrome.bandSlotAt(memo.width, memo.height, memo.border, px, py) orelse
@@ -202,6 +226,8 @@ pub const RimPaint = struct {
     inner_color: [4]f32,
     light: glow.Light = .{},
     probe: ?glow.Probe = null,
+    /// The frame's outline instead of `Memo.radius`.
+    polygon: ?window_shape.Resolved = null,
 };
 
 /// Use Classic's actual band raster as a transparent overlay on native's
@@ -209,20 +235,30 @@ pub const RimPaint = struct {
 /// the shared frame outline; the scene applies the single outer coverage to
 /// every leaf. Do not paint opaque backing across client content.
 pub fn paintNativeRim(pixels: []u32, width: usize, height: usize, memo: Memo, box: Rect, style: RimPaint) void {
-    if (memo.border > memo.ring) paintWithCorners(pixels, width, height, memo, null, box, true) else @memset(pixels, 0);
+    if (memo.border > memo.ring) paintWithCorners(pixels, width, height, memo, style.polygon, box, true) else @memset(pixels, 0);
     const outer: f32 = @floatFromInt(style.outer);
     const inner: f32 = @floatFromInt(style.inner);
     // The scene independently snaps adjoining logical edges. A straight
     // exterior strip has no interior pixels; cutting that strip again in
     // its rounded texel grid creates a one-pixel transparent join.
-    const cutout = memo.radius > 0 and !outsideClient(memo, box);
+    const inside = !outsideClient(memo, box);
+    const cutout = style.polygon == null and memo.radius > 0 and inside;
+    // Classic's outline cuts the client; its rings lie on top, with no fill.
+    const overlay = style.polygon != null and inside;
+    const deepest = outer + inner + (if (style.probe != null) style.light.depth else 0) + 1;
     for (0..height) |dy| {
         // Match the exact Classic panel-raster sampling grid.
         const py = (@as(f32, @floatFromInt(dy)) + 0.5) / memo.scale + @as(f32, @floatFromInt(box.y));
-        for (0..width) |dx| {
+        var dx: usize = 0;
+        while (dx < width) : (dx += 1) {
             const px = (@as(f32, @floatFromInt(dx)) + 0.5) / memo.scale + @as(f32, @floatFromInt(box.x));
-            const distance = sdf.sdRoundedBox(px, py, 0, 0, @floatFromInt(memo.width), @floatFromInt(memo.height), memo.radius);
-            var pixel = style.backing;
+            const distance: f32 = if (style.polygon) |polygon| @floatCast(window_shape.sdPolygon(polygon, px, py)) else sdf.sdRoundedBox(px, py, 0, 0, @floatFromInt(memo.width), @floatFromInt(memo.height), memo.radius);
+            // Nothing is painted this deep until the outline comes near again.
+            if (overlay and -distance > deepest) {
+                dx += @intFromFloat((-distance - deepest) * memo.scale);
+                continue;
+            }
+            var pixel = if (overlay) 0 else style.backing;
             // Classic shape shader: the outer ring lies on top of the fill.
             const outer_coverage = if (outer > 0) 1 - sdf.coverage((distance + outer) * memo.scale) else 0;
             if (outer_coverage > 0) band_ink.blend(&pixel, style.outer_color, outer_coverage);

@@ -10,6 +10,7 @@ const ui = @import("ui");
 const config = @import("config");
 const platform = @import("platform");
 const settings = @import("ipc/protocol_settings.zig");
+const protocol = @import("ipc/protocol.zig");
 const Ipc = @import("ipc/native_server.zig");
 const SandboxCaller = @import("ipc/socket.zig").SandboxCaller;
 const reload = @import("native_config_reload.zig");
@@ -63,9 +64,15 @@ pub fn start(self: *Host) !void {
         .locked = locked,
         .allowed = allowed,
         .query = @import("native_ipc.zig").query,
+        .night_light = self.managed_seat,
         .reload_config = reload.reloadForClient,
         .config_loaded = reload.configLoaded,
         .state = state,
+        .sound = @import("native_sounds.zig").request,
+        .themes = @import("native_theme_packs.zig").request,
+        .window = @import("native_window_ipc.zig").dispatch,
+        .window_wait = @import("native_ipc.zig").matches,
+        .audio = if (self.audio.manager != null) @import("native_ipc.zig").audio else null,
         .action = action,
         .spawn = spawn,
         .open_menu = openMenu,
@@ -217,6 +224,7 @@ fn state(context: *anyopaque, a: A) !settings.State {
         result.keyboard_brightness = self.keyboard_brightness.level;
     }
     if (effectiveMode(self) != self.config_reload.saved_mode) result.temporary_mode = effectiveMode(self);
+    result.wallpaper_source = wallpaperSource(self);
     result.outputs = try outputs(self, a);
     for (result.outputs) |output| if (output.placed) {
         // Head zero has the taskbar and gets new windows.
@@ -225,11 +233,27 @@ fn state(context: *anyopaque, a: A) !settings.State {
         break;
     };
     try devices(self, a, &result);
+    if (kms and self.managed_seat and native.desktop_hardware_active(self.server)) {
+        const scene: *const @import("native_scene").struct_server = @ptrCast(@alignCast(self.server));
+        // The native proof registers this callback only when the explicitly
+        // supplied absolute ABI1 library has loaded and created its state.
+        result.touchpad_client_momentum = scene.cancel_kinetic_scroll != null and scene.test_fixture_card == null;
+    }
     if (kms and self.managed_seat and native.desktop_pointer_settings_available(self.server))
         result.strict_disable_while_typing = self.pointerInput().strict_disable_while_typing;
     result.workspaces = try workspaces(self, a, result.primary_output, &result.active_workspace);
     result.power = try power(self, a);
     return result;
+}
+
+/// The file chosen, as Classic keeps it: also when a default shows in its
+/// place, but none while nothing could be shown for it.
+fn wallpaperSource(self: *Host) ?[]const u8 {
+    const app = if (self.app) |*value| value else return null;
+    const status = &app.wallpaper_status;
+    const wanted = app.worker.wallpaper_request.load(.acquire);
+    if (status.kept or status.request != wanted or app.worker.wallpaper_lost.load(.acquire) == wanted) return null;
+    return status.resolved;
 }
 
 fn known(self: *Host, buffer: []native.struct_desktop_output_info) []native.struct_desktop_output_info {
@@ -273,6 +297,9 @@ pub fn outputs(self: *Host, a: A) ![]const settings.Output {
             .transform = std.enums.fromInt(config.output_transform.Transform, info.transform) orelse .normal,
             .modes = modes,
             .adaptive_sync = saved.adaptive_sync,
+            .adaptive_sync_supported = info.vrr_supported,
+            .adaptive_sync_active = info.vrr_active,
+            .adaptive_sync_needs_modeset = info.vrr_needs_modeset,
             .scroll_direction = saved.scroll_direction,
             .hdr = saved.hdr,
             .hdr_supported = info.hdr_supported or info.hdr_active,
@@ -293,6 +320,54 @@ fn idOf(device: *const native.struct_desktop_input_device) ?[]const u8 {
     return if (id.len == 0) null else id;
 }
 
+fn assignedOutput(self: *Host, id: ?[]const u8) ?[]const u8 {
+    const prefs = if (self.preferences) |*value| value else return null;
+    return config.input_device.findOutput(prefs.input_devices, id orelse return null);
+}
+
+/// Why a touchscreen works where it does, as `direct_touch_select` chose.
+fn touchTarget(device: *const native.struct_desktop_input_device, assigned: bool) settings.TouchTarget {
+    if (assigned) return if (device.touch_mapped) .configured else .suspended;
+    if (device.output[0] == 0) return .layout;
+    return if (device.touch_reported) .backend else .builtin;
+}
+
+/// IPC's `get_touchscreens`: with the name that the hardware has, like Classic.
+pub fn touchList(self: *Host, a: A) ![]const protocol.TouchscreenData {
+    if (comptime !kms) return &.{};
+    var buffer: [max_devices]native.struct_desktop_input_device = undefined;
+    var rows: std.ArrayList(protocol.TouchscreenData) = .empty;
+    for (liveDevices(self, &buffer)) |*device| {
+        if (!device.touch) continue;
+        const id = if (idOf(device)) |text| try a.dupe(u8, text) else null;
+        const assigned = assignedOutput(self, id);
+        const output = std.mem.sliceTo(&device.output, 0);
+        try rows.append(a, .{
+            .id = id,
+            .name = try a.dupe(u8, std.mem.span(c.libinput_device_get_name(@ptrCast(device.handle.?)))),
+            .configured_output = assigned,
+            .effective_output = if (output.len > 0) try a.dupe(u8, output) else null,
+            .mapping = switch (touchTarget(device, assigned != null)) {
+                inline else => |target| @field(@FieldType(protocol.TouchscreenData, "mapping"), @tagName(target)),
+            },
+        });
+    }
+    return rows.items;
+}
+
+test "native read IPC touchscreen says whether it, the panel or the user chose its display" {
+    const t = std.testing;
+    var device: native.struct_desktop_input_device = .{ .touch = true, .touch_mapped = true };
+    try t.expect(touchTarget(&device, false) == .layout);
+    try t.expect(touchTarget(&device, true) == .configured);
+    @memcpy(device.output[0..5], "eDP-1");
+    try t.expect(touchTarget(&device, false) == .builtin);
+    device.touch_reported = true;
+    try t.expect(touchTarget(&device, false) == .backend);
+    device.touch_mapped = false;
+    try t.expect(touchTarget(&device, true) == .suspended);
+}
+
 fn devices(self: *Host, a: A, result: *settings.State) !void {
     if (comptime !kms) return;
     var buffer: [max_devices]native.struct_desktop_input_device = undefined;
@@ -305,7 +380,7 @@ fn devices(self: *Host, a: A, result: *settings.State) !void {
         const sysname = try a.dupe(u8, std.mem.span(c.libinput_device_get_sysname(handle)));
         const id = if (idOf(device)) |text| try a.dupe(u8, text) else null;
         if (device.touch) {
-            const wanted = if (self.preferences) |*prefs| if (id) |key| config.input_device.findOutput(prefs.input_devices, key) else null else null;
+            const wanted = assignedOutput(self, id);
             const output = std.mem.sliceTo(&device.output, 0);
             try touchscreens.append(a, .{
                 .id = device.token,
@@ -313,7 +388,7 @@ fn devices(self: *Host, a: A, result: *settings.State) !void {
                 .sysname = sysname,
                 .persistent_id = id,
                 .configured_output = wanted,
-                .target = if (wanted != null) (if (device.touch_mapped) .configured else .suspended) else if (output.len > 0) .backend else .layout,
+                .target = touchTarget(device, wanted != null),
                 .target_output = try a.dupe(u8, output),
             });
             continue;
@@ -352,7 +427,7 @@ fn workspaces(self: *Host, a: A, primary: ?[]const u8, active: *u8) !settings.Wo
         item.* = .{
             .exists = exists,
             .output = if (exists) primary else null,
-            .layout = if (now.split_mode and now.floating & bit == 0) .split else .floating,
+            .layout = if (!now.split_mode or now.floating & bit != 0) .floating else if (now.scrolling & bit != 0) .scrolling else .split,
         };
     }
     return .{ .active = now.split_mode, .default_layout = if (now.split_mode) .split else .floating, .items = items };
@@ -389,7 +464,8 @@ fn power(self: *Host, a: A) !settings.Power {
 /// The split mode, or windows that overlap. Canvas and Scrolling fall back to
 /// the latter, which `temporary_mode` tells Settings.
 pub fn effectiveMode(self: *Host) config.loader.DesktopMode {
-    return if (native.desktop_layout_enabled(self.server)) .tiling else .classic;
+    if (!native.desktop_layout_enabled(self.server)) return .classic;
+    return if (native.desktop_layout_scrolling(self.server)) .scrolling else .tiling;
 }
 
 fn action(context: *anyopaque, caller: Ipc.Caller, change: settings.Action) !?void {
@@ -438,13 +514,17 @@ fn action(context: *anyopaque, caller: Ipc.Caller, change: settings.Action) !?vo
             if (!restored) return error.DeviceNotRestored;
         },
         .desktop_mode => |mode| switch (mode) {
-            .classic, .tiling => self.setNativeLayout(mode == .tiling),
-            .canvas, .scrolling => return error.Unsupported,
+            .classic, .tiling, .scrolling => self.setNativeMode(mode),
+            .canvas => return error.Unsupported,
         },
         .workspace_layout => |choice| {
             if (choice.workspace == 0 or choice.workspace > workspace_count) return error.InvalidRequest;
-            if (choice.layout == .scrolling) return error.Unsupported;
-            if (!native.desktop_layout_workspace_set(self.server, choice.workspace, choice.layout != .floating)) return error.Unavailable;
+            if (!native.desktop_layout_workspace_set(self.server, choice.workspace, @import("native_window_ipc.zig").layoutCode(choice.layout))) return error.Unavailable;
+        },
+        .volume_moved => self.sounds.volumeAsked(),
+        .preview_sound => |name| {
+            try @import("native_sounds.zig").request(self, caller, .{ .preview = name });
+            return null;
         },
         .brightness => |level| {
             if (!std.math.isFinite(level) or level < 0.01 or level > 1) return error.InvalidRequest;
@@ -469,9 +549,8 @@ fn action(context: *anyopaque, caller: Ipc.Caller, change: settings.Action) !?vo
         .reload_theme => reload.request(self, .theme),
         .preview => |text| try reload.preview(self, caller.client, text),
         .end_preview => reload.endPreview(self, caller.client),
-        // Clint sets no proxy variables for new apps; those that read the saved
-        // preference themselves have it already.
-        .proxy_changed, .zone_arrangement, .zone_wallpaper, .toggle_panorama, .export_colors => return error.Unsupported,
+        .proxy_changed => (self.app orelse return error.Unavailable).worker.refreshProxy(),
+        .zone_arrangement, .zone_wallpaper, .toggle_panorama, .export_colors => return error.Unsupported,
     }
 }
 

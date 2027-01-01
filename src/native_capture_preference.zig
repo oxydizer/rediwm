@@ -21,7 +21,7 @@ pub fn Task(comptime Owner: type) type {
 
         fn save(self: *Self, io: std.Io) !void {
             try config.setting_save.saveScreenshotDestination(a, io, self.path, self.enabled);
-            const bytes = try std.Io.Dir.cwd().readFileAlloc(io, self.path, a, .limited(1 << 20));
+            const bytes = try config.path.read(a, self.path);
             defer a.free(bytes);
             var parsed = try config.loader.parse(a, bytes, self.path);
             defer parsed.deinit();

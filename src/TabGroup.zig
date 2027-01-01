@@ -265,6 +265,7 @@ fn remove(member: *Toplevel) ?*Toplevel {
         handOver(member, next, null);
         // A minimized group stays minimized.
         if (!member.minimized) next.restore();
+        if (member.desktop_hidden) @import("show_desktop.zig").keepHidden(next);
         stacking.reconcile(next.server);
     }
     if (group.members.items.len > 1) {

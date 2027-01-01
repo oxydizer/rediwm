@@ -462,6 +462,21 @@ pub const SegmentedData = struct {
     selected: usize,
     hovered: ?usize = null,
     on_change: *const fn (?*anyopaque, usize, usize) void,
+    /// Visible options that cannot be selected.
+    disabled_options: []const usize = &.{},
+
+    pub fn optionEnabled(self: SegmentedData, index: usize) bool {
+        return index < self.labels.len and std.mem.indexOfScalar(usize, self.disabled_options, index) == null;
+    }
+
+    /// A forced selection with no alternatives is not an input target.
+    pub fn hasChoice(self: SegmentedData) bool {
+        if (self.disabled_options.len == 0) return true;
+        for (self.labels, 0..) |_, index| {
+            if (index != self.selected and self.optionEnabled(index)) return true;
+        }
+        return false;
+    }
 };
 
 /// A small selectable color chip (control center's accent-color row). One

@@ -308,6 +308,45 @@ pub const Port = struct {
         port.clamp();
     }
 
+    /// A local scroll anchor, not a document-wide or scrollbar offset.
+    pub const Anchor = struct { top: usize, dy: f64 };
+
+    pub fn anchor(port: Port) Anchor {
+        return .{ .top = port.doc.top, .dy = port.dy.* };
+    }
+
+    /// Measure the real logical pixels applied by a bounded scroll. Large
+    /// documents intentionally use byte-based scrollbar extents, so never
+    /// use those units for touchpad velocity. Walk only crossed segments,
+    /// never from the start of the document. A failed or long walk refuses
+    /// momentum without changing the already-delivered live scroll.
+    pub fn displacementFrom(port: Port, before: Anchor) ?f64 {
+        const after = port.anchor();
+        var pixels = after.dy - before.dy;
+        if (!std.math.isFinite(pixels)) return null;
+        if (before.top == after.top) return pixels;
+        var row = port.lineAt(before.top) orelse return null;
+        if (row.seg.start != before.top) return null;
+        for (0..512) |_| {
+            if (!std.math.isFinite(row.height) or row.height <= 0) return null;
+            if (row.seg.start < after.top) {
+                pixels += row.height;
+                const next = port.nextLine(row) orelse return null;
+                if (next.seg.start <= row.seg.start or next.seg.start > after.top) return null;
+                row = next;
+            } else {
+                const prev = port.prevLine(row) orelse return null;
+                if (prev.seg.start >= row.seg.start or prev.seg.start < after.top or
+                    !std.math.isFinite(prev.height) or prev.height <= 0) return null;
+                pixels -= prev.height;
+                row = prev;
+            }
+            if (!std.math.isFinite(pixels)) return null;
+            if (row.seg.start == after.top) return pixels;
+        }
+        return null;
+    }
+
     /// The lines intersecting the view, with their top edges relative to it.
     pub fn visible(port: Port, rows: *std.ArrayList(Row)) void {
         rows.clearRetainingCapacity();
@@ -494,6 +533,32 @@ test "scrolling a large document only ever walks a few lines" {
     layouts.beginFrame();
     port.visible(&rows);
     try std.testing.expect(rows.items.len < 60);
+}
+
+test "kinetic document displacement is pixels across segments even with byte scrollbar units" {
+    var source = try bigText(std.testing.allocator, 40_000);
+    defer source.deinit(std.testing.allocator);
+    var doc = try Document.init(source.items);
+    defer doc.deinit();
+    var layouts = testLayouts();
+    defer layouts.deinit();
+    var dy: f64 = 0;
+    const port: Port = .{ .doc = &doc, .layouts = &layouts, .height = 400, .dy = &dy };
+    try std.testing.expect(source.items.len > exact_limit);
+    const start = port.anchor();
+    port.scrollBy(127.5);
+    try std.testing.expect(doc.top > start.top);
+    try std.testing.expectApproxEqAbs(@as(f64, 127.5), port.displacementFrom(start).?, 0.01);
+    const mid = port.anchor();
+    port.scrollBy(-39.25);
+    try std.testing.expectApproxEqAbs(@as(f64, -39.25), port.displacementFrom(mid).?, 0.01);
+    const before_clamp = port.anchor();
+    port.scrollBy(-1000);
+    try std.testing.expectEqual(@as(usize, 0), doc.top);
+    try std.testing.expectApproxEqAbs(@as(f64, -88.25), port.displacementFrom(before_clamp).?, 0.01);
+    // A distant jump is never treated as an applied finger delta.
+    port.jumpTo(doc.text.items.len / 2);
+    try std.testing.expect(port.displacementFrom(start) == null);
 }
 
 test "a three megabyte single line is folded and stays addressable" {

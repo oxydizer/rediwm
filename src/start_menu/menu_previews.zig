@@ -33,7 +33,7 @@ const Slot = struct {
         backing.point_accepts_input = noInput;
         const pixel = try PanelBuffer.create(1, 1, 1);
         defer pixel.base.drop();
-        pixel.pixels[0] = 0xff202226;
+        pixel.pixels[0] = @import("preview_card_paint.zig").backing_pixel;
         backing.setBuffer(&pixel.base);
         const body = try tree.createSceneTree();
         const chrome = try tree.createSceneBuffer(null);

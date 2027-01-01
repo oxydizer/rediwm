@@ -59,13 +59,13 @@ pub const Flow = extern struct {
 
 /// The reflection's opacity at the floor, the gap above it and how far down
 /// it fades out, in card heights.
-const reflection = 0.3;
-const reflection_gap = 0.012;
-const reflection_depth = 0.5;
+const reflection = layout.reflection;
+const reflection_gap = layout.reflection_gap;
+const reflection_depth = layout.reflection_depth;
 /// The selected window's icon, title and app below the row.
-const label_width = 640;
-const label_height = 52;
-const icon_size = 40;
+const label_width = layout.label_width;
+const label_height = layout.label_height;
+const icon_size = layout.icon_size;
 
 pub const State = struct {
     enabled: bool = false,
@@ -172,7 +172,7 @@ fn collect(server: *Server, output: *Output, windows: *std.ArrayList(*Toplevel))
 /// One card along: Tab, Shift+Tab, Left and Right. The row wraps.
 pub fn step(self: *Switcher, reverse: bool) void {
     const count = self.cards.items.len;
-    self.selected = if (reverse) (self.selected + count - 1) % count else (self.selected + 1) % count;
+    self.selected = layout.next(self.selected, count, reverse);
     self.scroll.retargetTo(Taskbar.nowMs(), @floatFromInt(self.selected), ui.anim.curveFor(.switcher_scroll));
 }
 
@@ -198,15 +198,9 @@ fn size(self: *const Switcher, card: *const Switcher.Card) layout.Size {
 pub fn hit(self: *const Switcher, now: i64, x: f64, y: f64) ?usize {
     const position: f64 = self.scroll.value(now);
     const focus = focusWidth(self, position);
-    var best: ?usize = null;
-    var best_depth: f32 = std.math.inf(f32);
-    for (0..self.cards.items.len) |i| {
-        const placed = quad(self, i, position, focus);
-        if (placed.opacity <= 0 or !placed.contains(x, y) or placed.depth >= best_depth) continue;
-        best = i;
-        best_depth = placed.depth;
-    }
-    return best;
+    var best: layout.Hit = .{};
+    for (0..self.cards.items.len) |i| best.consider(i, quad(self, i, position, focus), x, y);
+    return best.index;
 }
 
 pub fn tick(self: *Switcher, output: *Output, now: i64) bool {
@@ -293,7 +287,7 @@ fn updateLabel(self: *Switcher, output: *Output) void {
     const label = state.label orelse return;
     const box = state.area;
     const stage = state.stage;
-    const top = stage.eye_y + stage.card_height / 2 + stage.card_height * 0.12;
+    const top = layout.labelTop(stage);
     const x: i32 = @intFromFloat(@round(stage.center_x - label_width / 2));
     const y: i32 = @intFromFloat(@round(top));
     // The tree sits at the switcher's own origin.
@@ -318,7 +312,7 @@ fn updateLabel(self: *Switcher, output: *Output) void {
     state.label_storage = &image.base;
     label.setBuffer(&image.base);
     label.setDestSize(width, label_height);
-    label.node.setPosition(x - ox + @divTrunc(label_width - width, 2), y - oy + icon_size + 8);
+    label.node.setPosition(x - ox + @divTrunc(label_width - width, 2), y - oy + icon_size + layout.label_gap);
     state.label_for = self.selected;
 }
 

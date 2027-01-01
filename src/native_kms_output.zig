@@ -3,10 +3,16 @@
 const std = @import("std");
 const c = @import("native_scene");
 const Kms = @import("native_kms.zig").Kms;
+const Admission = @import("native_scanout_admission.zig");
 const Timing = @import("native_kms_timing.zig");
 const CursorLatency = @import("native_cursor_latency.zig");
 const cursor_trace = @import("native_cursor_trace.zig");
 const Fence = @import("native_kms_fence.zig");
+const Frame = @import("native_kms_frame.zig");
+const Gamma = @import("native_kms_gamma.zig");
+const Vrr = @import("native_kms_vrr.zig");
+const native_game = @import("native_game.zig");
+const Backoff = @import("output/tearing_policy.zig").Backoff;
 const dmabuf_sync = @import("platform").dmabuf_sync;
 const nowNs = @import("platform").clock.monotonicNs;
 const Server = c.struct_server;
@@ -93,6 +99,79 @@ test "software sample uses presented row stride, crop and opaque XRGB packing" {
     try t.expect(!sampleCopy(image, 2, 0, 1, 2, &sample));
 }
 
+// Opt-in diagnostic only. A submitted frame is not evidence until its DRM
+// page-flip callback completes. No modeset, keep or failed queue counts.
+const ScanoutTrace = struct {
+    const Kind = enum { composed, direct };
+    enabled: bool = false,
+    queued: ?Kind = null,
+    front: ?Kind = null,
+    composed: u64 = 0,
+    direct: u64 = 0,
+    admission: Admission.History = .{},
+    deferred_admission: Admission.Deferred = .{},
+
+    fn submit(self: *ScanoutTrace, bypass: bool) void {
+        if (!self.enabled) return;
+        std.debug.assert(self.queued == null);
+        self.queued = if (bypass) .direct else .composed;
+    }
+
+    fn presented(self: *ScanoutTrace) ?Kind {
+        if (!self.enabled) return null;
+        const kind = self.queued orelse return null;
+        self.queued = null;
+        switch (kind) {
+            .composed => self.composed +|= 1,
+            .direct => self.direct +|= 1,
+        }
+        if (self.front == kind) return null;
+        self.front = kind;
+        return kind;
+    }
+};
+
+test "KMS scanout trace reports only completed mode transitions" {
+    const t = std.testing;
+    var trace: ScanoutTrace = .{};
+    trace.submit(true);
+    try t.expect(trace.presented() == null);
+    try t.expectEqual(@as(u64, 0), trace.direct);
+    trace = .{ .enabled = true };
+    trace.submit(false);
+    try t.expect(trace.front == null);
+    try t.expectEqual(ScanoutTrace.Kind.composed, trace.presented().?);
+    trace.submit(true);
+    try t.expectEqual(@as(u64, 0), trace.direct);
+    try t.expectEqual(ScanoutTrace.Kind.direct, trace.presented().?);
+    trace.submit(true);
+    try t.expect(trace.presented() == null);
+    trace.submit(false);
+    try t.expectEqual(ScanoutTrace.Kind.composed, trace.presented().?);
+    trace.submit(true);
+    try t.expectEqual(ScanoutTrace.Kind.direct, trace.presented().?);
+    try t.expect(trace.presented() == null);
+    trace.submit(false); // abandoned during teardown
+    try t.expectEqual(@as(u64, 2), trace.composed);
+    try t.expectEqual(@as(u64, 3), trace.direct);
+    trace = .{ .enabled = true };
+    trace.submit(false);
+    try t.expectEqual(ScanoutTrace.Kind.composed, trace.presented().?);
+    // A held admission still has no completed flip, even after DRM queues it.
+    trace.deferred_admission.hold(.{ .draws = 1 });
+    trace.submit(true);
+    try t.expectEqual(@as(u64, 0), trace.direct);
+    try t.expectEqual(Admission.Reason.accepted, trace.deferred_admission.resolve(true).?.reason);
+    try t.expectEqual(@as(u64, 0), trace.direct);
+    try t.expectEqual(ScanoutTrace.Kind.direct, trace.presented().?);
+    trace.deferred_admission.hold(.{ .draws = 1 });
+    trace.submit(true);
+    try t.expectEqual(Admission.Reason.flip_refused, trace.deferred_admission.resolve(false).?.reason);
+    // No callback for this refusal: the summary will count it as abandoned.
+    try t.expect(trace.queued != null);
+    try t.expectEqual(@as(u64, 1), trace.direct);
+}
+
 pub const Controller = struct {
     kms: *Kms,
     index: c_uint,
@@ -104,6 +183,7 @@ pub const Controller = struct {
     gpu_front: bool = false,
     gpu_pending: bool = false,
     bypass: bool = false,
+    scanout_trace: ScanoutTrace = .{},
     disabled: bool = false,
     hardware_cursor: bool = false,
     hardware_front: bool = false,
@@ -131,6 +211,20 @@ pub const Controller = struct {
     wanted_white: f32 = 0,
     pending: bool = false,
     dirty: bool = false,
+    // The controller keeps a table when we leave.
+    gamma: Gamma = .{},
+    vrr: Vrr = .{},
+    route: ?Frame.Route = null,
+    was_busy: bool = false,
+    // The rate that the timing samples are about.
+    timed_variable: bool = false,
+    // The display went from HDR to SDR, which has a table again.
+    gamma_due: bool = false,
+    // A frame the controller had no time for. It counts as pending, and its
+    // flip is asked for again by a one-shot timer.
+    held: ?u32 = null,
+    held_left: u8 = 0,
+    held_timer: ?*c.wl_event_source = null,
     feedback: c.struct_wl_list = .{},
     sequence: u64 = 0,
     lock_epoch: u64 = 0,
@@ -144,6 +238,16 @@ pub const Controller = struct {
     move_latency: @import("native_kms_move_latency.zig").Trace = .{},
     move_queue_ns: u64 = 0,
     probe_fences: [2]?c_int = @splat(null),
+    // Drivers may refuse to tear with some buffers, or always.
+    tearing: Backoff = .{},
+    // The queued frame does not wait for the refresh. Whether the picture
+    // tears then, nobody tells.
+    immediate: bool = false,
+    // The game in the last frame, and how many pictures it had made.
+    game: u64 = 0,
+    game_pictures: u64 = 0,
+    hurried: u64 = 0,
+    hurry_refused: u64 = 0,
 
     pub fn samplePresented(self: *Controller, x: i32, y: i32, width: u32, height: u32, result: []u32, epoch: u64, layout: u64) bool {
         const front = self.sample_front orelse return false;
@@ -160,16 +264,9 @@ pub const Controller = struct {
         const fd = self.kms.fd;
         const cursor_diag = c.getenv("REDIWM_NATIVE_CURSOR_DIAGNOSTICS");
         self.cursor_diagnostics = cursor_diag != null and c.strcmp(cursor_diag, "1") == 0;
-        if (self.kms.timing_enabled) {
-            self.timing = Timing.Trace.init(nowNs(), @intCast(@max(0, self.path.mode.refresh_mhz)));
-            self.timing.target_enabled = self.kms.target_timing_enabled;
-            if (self.kms.move_probe_enabled and self.path.mode.refresh_mhz > 0)
-                self.move_latency.period_ns = 1_000_000_000_000 / @as(u64, @intCast(self.path.mode.refresh_mhz));
-            self.timing.fence_enabled = self.kms.fence_timing_enabled;
-            self.timing.causal_enabled = self.kms.causal_enabled;
-            self.timing.availability_enabled = self.kms.availability_enabled;
-            self.timing.origin_enabled = self.kms.origin_enabled;
-        }
+        const scanout_trace = c.getenv("REDIWM_NATIVE_SCANOUT_TRACE");
+        self.scanout_trace = .{ .enabled = scanout_trace != null and c.strcmp(scanout_trace, "1") == 0 };
+        if (self.kms.timing_enabled) self.startTiming();
         if (has_gpu) {
             self.hdr = c.kms_hdr_create(fd, &self.path, &self.limits);
             self.path.hdr_white = if (self.hdr != null) self.limits.white else 0;
@@ -184,6 +281,35 @@ pub const Controller = struct {
         return self.prepareImage() and
             self.buffers[0].allocate(fd, @intCast(mode.width), @intCast(mode.height)) and
             self.buffers[1].allocate(fd, @intCast(mode.width), @intCast(mode.height));
+    }
+
+    fn startTiming(self: *Controller) void {
+        self.move_latency = .{};
+        // A variable rate has no period and no next refresh to be late for.
+        const variable = self.timed_variable;
+        self.timing = Timing.Trace.init(nowNs(), if (variable) 0 else @intCast(@max(0, self.path.mode.refresh_mhz)));
+        self.timing.target_enabled = self.kms.target_timing_enabled and !variable;
+        if (self.kms.move_probe_enabled and self.path.mode.refresh_mhz > 0 and !variable)
+            self.move_latency.period_ns = 1_000_000_000_000 / @as(u64, @intCast(self.path.mode.refresh_mhz));
+        self.timing.fence_enabled = self.kms.fence_timing_enabled;
+        self.timing.causal_enabled = self.kms.causal_enabled;
+        self.timing.availability_enabled = self.kms.availability_enabled;
+        self.timing.origin_enabled = self.kms.origin_enabled;
+    }
+
+    fn reportTiming(self: *Controller) void {
+        if (!self.kms.timing_enabled or self.timing.started_ns == 0) return;
+        if (self.kms.move_probe_enabled) {
+            self.move_latency.stop();
+            self.move_latency.report(self.index, self.path.connector);
+        }
+        self.timing.stop();
+        self.timing.report(self.index, self.path.connector, nowNs());
+        self.timing.started_ns = 0;
+        if (self.hurried != 0 or self.hurry_refused != 0)
+            std.debug.print("clint-async-flips head={d} variable={d} accepted={d} refused={d}\n", .{ self.index, @intFromBool(self.timed_variable), self.hurried, self.hurry_refused });
+        self.hurried = 0;
+        self.hurry_refused = 0;
     }
 
     // Keep the desktop and its capture upright. The rotated source aliases
@@ -225,6 +351,29 @@ pub const Controller = struct {
         return if (pointer) probe.runPointer(self.kms.fd, &self.path, self.kms.input, self.head()) else probe.run(self.kms.fd, &self.path);
     }
 
+    fn gammaSource(self: *const Controller, leaving: bool) Gamma.Source {
+        return .{ .host = self.kms.host, .enabled = !leaving and self.enabled and self.hdr == null };
+    }
+
+    /// After the first frame of a mode, which waited for the hardware too.
+    pub fn startExtras(self: *Controller) void {
+        self.route = Frame.Route.init(self.kms.fd, &self.path);
+        Frame.startRate(&self.vrr, self.kms.fd, &self.path, @fromBackingInt(@intCast(self.path.vrr)), self.route != null);
+        if (self.vrr.on) self.segmentTiming();
+        self.gamma.init(self.kms.fd, &self.path, self.route != null);
+        if (self.hdr != null) self.gamma.cleared(self.kms.fd) else self.gamma.setNow(self.kms.fd, &self.path, self.gammaSource(false));
+    }
+
+    /// The colors changed. The next frame takes them along.
+    pub fn updateGamma(self: *Controller) void {
+        if (!self.enabled or self.hdr != null) return;
+        if (self.gamma.prepare(self.kms.fd, &self.path, self.gammaSource(false))) self.dirty = true;
+    }
+
+    pub fn gammaState(self: *Controller) ?c.struct_desktop_gamma {
+        return self.gamma.state(&self.path, self.gammaSource(false));
+    }
+
     fn dropHdr(self: *Controller) void {
         c.kms_hdr_destroy(self.hdr);
         self.hdr = null;
@@ -233,7 +382,20 @@ pub const Controller = struct {
     // Leave scanout before any controller releases its buffers.
     pub fn stop(self: *Controller) void {
         const server = self.kms.server;
+        if (self.held_timer) |timer| _ = c.wl_event_source_remove(timer);
+        self.held_timer = null;
+        self.held = null;
+        // The next session must not inherit our colors, nor our rate. A card that
+        // is gone takes nothing any more; whoever has it sets its own.
+        const ours = self.enabled and !self.kms.lost();
+        if (ours) Frame.stopRate(&self.vrr, self.kms.fd, &self.path) else self.vrr = .{};
+        self.gamma.forget(self.kms.fd);
+        if (ours and self.hdr == null and self.gamma.tinted()) self.gamma.setNow(self.kms.fd, &self.path, self.gammaSource(true));
         self.closeProbe();
+        if (self.scanout_trace.enabled) {
+            std.debug.print("clint-scanout-summary head={d} connector={d} completed_direct={d} completed_composed={d} abandoned={d}\n", .{ self.index, self.path.connector, self.scanout_trace.direct, self.scanout_trace.composed, @intFromBool(self.scanout_trace.queued != null) });
+            self.scanout_trace = .{};
+        }
         if (self.cursor_diagnostics) {
             const mode = self.path.mode;
             std.debug.print("clint-cursor-frames head={d} width={d} height={d} scale120={d} hardware={d} software={d} hidden={d} promoted={d} demoted={d}\n", .{
@@ -245,15 +407,7 @@ pub const Controller = struct {
             self.cursor_latency.stop();
             self.cursor_latency.report(self.index, self.path.connector, self.kms.cursor_immediate);
         }
-        if (self.kms.timing_enabled and self.timing.started_ns != 0) {
-            if (self.kms.move_probe_enabled) {
-                self.move_latency.stop();
-                self.move_latency.report(self.index, self.path.connector);
-            }
-            self.timing.stop();
-            self.timing.report(self.index, self.path.connector, nowNs());
-            self.timing.started_ns = 0;
-        }
+        self.reportTiming();
         if (has_gpu and self.kms.overlay_live and !self.live.stop(self.kms.fd)) self.kms.cardRefused();
         self.frame_receipt = .{};
         self.sample_front = null;
@@ -363,7 +517,52 @@ pub const Controller = struct {
         return self.tried;
     }
 
+    // As in the classic session (`output/tearing.zig`): the setting, the game
+    // and the driver all have to agree. Only the picture may change with such
+    // a frame, so colors, a rate or the overlay go first, with a refresh. A
+    // capture wants whole pictures.
+    fn mayHurry(self: *Controller) bool {
+        if (!self.kms.async_flips or self.tearing.gaveUp() or self.hdr != null or self.gamma.pending() or self.vrr.next != null) return false;
+        if (has_gpu and self.kms.overlay_live and self.live.active) return false;
+        const server = self.kms.server;
+        const window = native_game.shown(server, self.head()) orelse return false;
+        // Not while a dialog of the game has the keyboard.
+        if (!window.hints.tearing or server.seat.*.focus != window) return false;
+        // Nor for our own animations: they would run as fast as they can.
+        if (window.map_id != self.game or window.pictures == self.game_pictures) return false;
+        const allowed = self.kms.host.allow_tearing orelse return false;
+        if (!allowed(self.kms.host.context)) return false;
+        if (server.capture_suspended or c.desktop_capturing(server) or c.capture_requested(server, self.index)) return false;
+        return self.tearing.paused_until_ns == 0 or !self.tearing.paused(nowNs());
+    }
+
+    // The legacy flip, which the card's capability is about. A refusal costs
+    // this frame nothing but the call: it waits as usual.
+    fn hurry(self: *Controller, fb: u32, busy: *bool) bool {
+        if (!self.mayHurry()) return false;
+        const result = c.drmModePageFlip(self.kms.fd, self.path.crtc, fb, c.DRM_MODE_PAGE_FLIP_EVENT | c.DRM_MODE_PAGE_FLIP_ASYNC, self);
+        if (result == 0) {
+            self.tearing.succeeded();
+            self.hurried +|= 1;
+            return true;
+        }
+        busy.* = result == Frame.busy;
+        // A card that another session has taken says nothing about the driver.
+        if (self.kms.lost()) return false;
+        self.hurry_refused +|= 1;
+        const known = self.tearing.ever_paused;
+        if (self.tearing.failed(nowNs()) != null and !known)
+            std.debug.print("native KMS: {s} refuses frames that do not wait for the refresh, error {d}; {s}\n", .{ std.mem.sliceTo(&self.path.mode.name, 0), -result, if (self.tearing.gaveUp()) "not tried again" else "trying again later" });
+        return false;
+    }
+
     fn pageFlip(self: *Controller, fb: u32) bool {
+        var busy = false;
+        self.immediate = self.hurry(fb, &busy);
+        const game = native_game.shown(self.kms.server, self.head());
+        self.game = if (game) |window| window.map_id else 0;
+        self.game_pictures = if (game) |window| window.pictures else 0;
+        if (self.immediate) return true;
         // Extra ioctl is opt-in and read-only. Never change the actual flip
         // request or wait for a vblank when measuring the next sequence.
         const sample: ?Timing.SequenceSample = if (self.timing.target_enabled) probe: {
@@ -376,12 +575,54 @@ pub const Controller = struct {
             break :probe if (queried) .{ .sequence = sequence, .vblank_ns = vblank_ns, .queried_ns = returned } else null;
         } else null;
         const queued_at = if (self.kms.timing_enabled) nowNs() else 0;
-        const ok = c.drmModePageFlip(self.kms.fd, self.path.crtc, fb, c.DRM_MODE_PAGE_FLIP_EVENT, self) == 0;
+        const ok = Frame.flip(self.kms.fd, &self.path, self.route, fb, &self.gamma, &self.vrr, &self.was_busy, self) or ordinary: {
+            const result = c.drmModePageFlip(self.kms.fd, self.path.crtc, fb, c.DRM_MODE_PAGE_FLIP_EVENT, self);
+            if (result == 0) break :ordinary true;
+            if (result != Frame.busy or !(self.was_busy or busy) or !self.hold(fb)) break :ordinary false;
+            // Not in the controller yet, so there is no refresh to expect.
+            if (self.kms.timing_enabled) self.timing.accepted(queued_at);
+            if (self.kms.move_probe_enabled) self.move_queue_ns = queued_at;
+            return true;
+        };
         if (ok and self.kms.move_probe_enabled) self.move_queue_ns = queued_at;
         if (ok and self.kms.timing_enabled) {
             if (self.timing.target_enabled) self.timing.acceptedTarget(sample, queued_at, nowNs()) else self.timing.accepted(queued_at);
         }
         return ok;
+    }
+
+    // Busy for the color and for the ordinary flip too. No event tells when
+    // that is over, and losing the frame would end the session.
+    fn hold(self: *Controller, fb: u32) bool {
+        if (self.held_timer == null)
+            self.held_timer = c.wl_event_loop_add_timer(c.wl_display_get_event_loop(self.kms.server.display), heldAgain, self);
+        const timer = self.held_timer orelse return false;
+        if (c.wl_event_source_timer_update(timer, 2) != 0) return false;
+        self.held = fb;
+        self.held_left = 50;
+        return true;
+    }
+
+    fn heldAgain(data: ?*anyopaque) callconv(.c) c_int {
+        const self: *Controller = @ptrCast(@alignCast(data.?));
+        const fb = self.held orelse return 0;
+        const at = if (self.kms.timing_enabled) nowNs() else 0;
+        const result = c.drmModePageFlip(self.kms.fd, self.path.crtc, fb, c.DRM_MODE_PAGE_FLIP_EVENT, self);
+        if (result == 0) {
+            self.finishHeldAdmission(true);
+            self.held = null;
+            if (self.timing.pending) |*frame| frame.queue_ns = at;
+            return 0;
+        }
+        self.held_left -= 1;
+        if (result == Frame.busy and self.held_left != 0 and c.wl_event_source_timer_update(self.held_timer, 2) == 0) return 0;
+        self.finishHeldAdmission(false);
+        self.held = null;
+        // Refused because the session is not ours now: the seat says more.
+        if (self.kms.awaitSeat()) return 0;
+        std.debug.print("native KMS: {s} took no frame, error={d}\n", .{ std.mem.sliceTo(&self.path.mode.name, 0), result });
+        c.desktop_session_failed(self.kms.server);
+        return 0;
     }
 
     fn submitGpu(self: *Controller, fb: u32) bool {
@@ -551,21 +792,57 @@ pub const Controller = struct {
         if (self.kms.move_probe_enabled) self.move_queue_ns = self.live.queued_ns;
     }
 
+    fn finishHeldAdmission(self: *Controller, queued: bool) void {
+        const result = self.scanout_trace.deferred_admission.resolve(queued) orelse return;
+        const detail = result.detail;
+        self.admissionReason(result.reason, detail.draws, detail.pixel, detail.drm, detail.modifier);
+    }
+
+    fn admissionReason(self: *Controller, reason: Admission.Reason, draws: u32, pixel: u32, drm: u32, modifier: u64) void {
+        if (!self.scanout_trace.enabled or !self.scanout_trace.admission.changed(reason)) return;
+        std.debug.print("clint-scanout-admission head={d} connector={d} reason={s} draws_at_least={d} pixel_format={x} drm_format={x} modifier={x}\n", .{
+            self.index, self.path.connector, @tagName(reason), draws, pixel, drm, modifier,
+        });
+    }
+
     fn tryGpu(self: *Controller, cursor: *const Cursor, damage: Box) bool {
         const kms = self.kms;
         const server = kms.server;
         const slot = 1 - self.front;
         const hardware = self.hdr == null and self.updateHardwareCursor(cursor);
         if (!hardware and !c.kms_cursor_hide(self.gpu)) {
+            self.admissionReason(.cursor_hide_failed, 0, 0, 0, 0);
             kms.cardRefused();
             return false;
         }
         self.hardware_cursor = hardware;
-        if (hardware and self.enabled and (!kms.primary_modifier or !c.kms_gpu_primary_experiment(self.gpu)) and !c.capture_requested(server, self.index)) {
-            if (self.submitGpu(c.kms_client_frame(self.gpu, slot))) {
+        const gate: ?Admission.Reason = if (!hardware)
+            (if (self.hdr != null) .hdr else .cursor_not_hardware)
+        else if (!self.enabled)
+            .initial_modeset
+        else if (kms.primary_modifier and c.kms_gpu_primary_experiment(self.gpu))
+            .primary_modifier_experiment
+        else if (c.capture_requested(server, self.index))
+            .capture_requested
+        else
+            null;
+        if (gate) |reason| {
+            self.admissionReason(reason, 0, 0, 0, 0);
+        } else {
+            var detail: c.struct_kms_scanout_admission = .{};
+            const fb = if (self.scanout_trace.enabled) c.kms_client_frame_diagnose(self.gpu, slot, &detail) else c.kms_client_frame(self.gpu, slot);
+            if (self.submitGpu(fb)) {
+                if (self.scanout_trace.enabled and self.held != null) {
+                    self.scanout_trace.deferred_admission.hold(.{ .draws = detail.draws_at_least, .pixel = detail.pixel_format, .drm = detail.drm_format, .modifier = detail.modifier });
+                    self.admissionReason(.deferred, detail.draws_at_least, detail.pixel_format, detail.drm_format, detail.modifier);
+                } else self.admissionReason(.accepted, detail.draws_at_least, detail.pixel_format, detail.drm_format, detail.modifier);
                 self.bypass = true;
                 c.kms_gpu_invalidate_repair(self.gpu);
                 return true;
+            }
+            if (self.scanout_trace.enabled) {
+                const reason: Admission.Reason = if (fb == 0) @fromBackingInt(@intCast(detail.reason)) else .flip_refused;
+                self.admissionReason(reason, detail.draws_at_least, detail.pixel_format, detail.drm_format, detail.modifier);
             }
             c.kms_gpu_release(self.gpu, slot);
         }
@@ -628,6 +905,7 @@ pub const Controller = struct {
             if (self.kms.timing_enabled) self.timing.accepted(queued_at);
             c.color_output_hdr(self.head(), 0, 0);
             self.dropHdr();
+            self.gamma_due = true;
             return true;
         }
         if (!self.enabled) return self.modeset(buffer.fb);
@@ -681,7 +959,11 @@ pub const Controller = struct {
             else
                 c.output_damage(c.pixman_image_get_data(self.previous), server.output, box, self.pending_damage);
             self.pending_damage = .{};
-            if (damage.width == 0 and !(has_gpu and self.kms.overlay_live and self.live.active) and !self.hasObligations() and self.keepsFrame(&cursor)) {
+            if (self.hdr == null) {
+                self.vrr.decide(native_game.shown(server, self.head()) != null, nowNs());
+                if (self.vrr.wake_ns) |at| self.kms.wakeAt(at);
+            }
+            if (damage.width == 0 and !(has_gpu and self.kms.overlay_live and self.live.active) and !self.gamma.pending() and self.vrr.next == null and !self.hasObligations() and self.keepsFrame(&cursor)) {
                 if (kms.move_probe_enabled) self.move_latency.accepted(false, 0);
                 outcome = .kept;
                 return true;
@@ -689,10 +971,18 @@ pub const Controller = struct {
         }
         self.bypass = false;
         if (has_gpu) {
-            self.gpu_pending = self.tryLive(&cursor) orelse (self.usesGpu() and self.tryGpu(&cursor, damage));
+            if (self.tryLive(&cursor)) |handled| {
+                self.admissionReason(.overlay_handled, 0, 0, 0, 0);
+                self.gpu_pending = handled;
+            } else if (self.usesGpu()) {
+                self.gpu_pending = self.tryGpu(&cursor, damage);
+            } else {
+                self.admissionReason(.gpu_unavailable, 0, 0, 0, 0);
+                self.gpu_pending = false;
+            }
             if (server.failed != 0) return false;
             if (!self.gpu_pending and !c.kms_cursor_hide(self.gpu)) return false;
-        }
+        } else self.admissionReason(.gpu_unavailable, 0, 0, 0, 0);
         if (self.gpu_pending) {
             if (has_gpu and (self.live.position_only_pending or self.live.background_held_pending)) {
                 self.buffers[self.front].cursor = cursor.stamp;
@@ -739,6 +1029,7 @@ pub const Controller = struct {
             return true;
         }
         c.submit_frames(server, self.index);
+        if (server.switcher_frame) |row| row(server.seat, c.ROW_SUBMITTED, self.index);
         const capture_started = if (self.timing.target_enabled) nowNs() else 0;
         self.capture_ticket = if (has_gpu and self.live.active) 0 else self.stageCapture(&cursor);
         if (self.timing.target_enabled) {
@@ -749,6 +1040,7 @@ pub const Controller = struct {
         self.barrier_serial = c.pacing_ticket(server, self.index);
         self.frame_receipt = @import("native_frame_receipt.zig").Ticket.submit(server, self.index);
         self.pending = true;
+        self.scanout_trace.submit(self.bypass);
         if (kms.move_probe_enabled) self.move_latency.accepted(self.gpu_pending and !self.bypass and damage.width != 0, self.move_queue_ns);
         outcome = if (self.bypass) .bypass else if (self.gpu_pending) .gpu else .software;
         return true;
@@ -859,14 +1151,31 @@ pub const Controller = struct {
         }
         // Extend the kernel's wrapping 32-bit counter.
         self.sequence += sequence -% @as(u32, @truncate(self.sequence));
+        if (self.scanout_trace.presented()) |kind| {
+            std.debug.print("clint-scanout head={d} connector={d} seq={d} mode={s} completed_direct={d} completed_composed={d}\n", .{ self.index, self.path.connector, self.sequence, @tagName(kind), self.scanout_trace.direct, self.scanout_trace.composed });
+        }
         const kernel_ns = @as(u64, seconds) * std.time.ns_per_s + ns;
-        if (self.kms.timing_enabled) self.timing.presented(self.sequence, kernel_ns, callback_ns);
-        if (self.kms.move_probe_enabled) self.move_latency.presented(kernel_ns, callback_ns);
+        // The frame that switched the rate belongs to neither: it is reported
+        // as abandoned, just before the marker of the new rate. A frame that did
+        // not wait for a refresh has no deadline to be measured against.
+        const switched = self.timed_variable != self.vrr.on;
+        const immediate = self.immediate;
+        self.immediate = false;
+        if (self.kms.timing_enabled and !switched) if (immediate) self.timing.immediate() else self.timing.presented(self.sequence, kernel_ns, callback_ns);
+        if (self.kms.move_probe_enabled and !switched and !immediate) self.move_latency.presented(kernel_ns, callback_ns);
         const rate = self.path.mode.refresh_mhz;
-        const interval: u32 = if (rate > 0) @truncate(1_000_000_000_000 / @as(u64, @intCast(rate))) else 0;
-        const kind: c_int = c.WP_PRESENTATION_FEEDBACK_KIND_VSYNC | if (self.bypass) c.WP_PRESENTATION_FEEDBACK_KIND_ZERO_COPY else 0;
+        // Without a fixed rate there is no interval to announce.
+        const interval: u32 = if (rate > 0 and !self.vrr.on) @truncate(1_000_000_000_000 / @as(u64, @intCast(rate))) else 0;
+        const kind: c_int = (if (immediate) 0 else c.WP_PRESENTATION_FEEDBACK_KIND_VSYNC) | if (self.bypass) c.WP_PRESENTATION_FEEDBACK_KIND_ZERO_COPY else 0;
         c.presented(server, &self.feedback, 0, seconds, ns, interval, @intCast(self.sequence >> 32), sequence, @intCast(kind));
         c.capture_presented(server, self.capture_ticket, 0, seconds, ns);
+        if (self.gamma_due) {
+            self.gamma_due = false;
+            self.updateGamma();
+        }
+        // This frame could not take the table or the switch: it was a frame of the overlay,
+        // or the controller was busy. During a move the overlay goes first.
+        if ((self.gamma.pending() or self.vrr.next != null) and !(has_gpu and self.kms.overlay_live and self.live.active)) self.dirty = true;
         self.confirmCoverage();
         c.pacing_latched(server, self.index, self.barrier_serial);
         c.complete_frames(server, self.index, true);
@@ -874,6 +1183,22 @@ pub const Controller = struct {
         self.frame_receipt = .{};
         c.desktop_animation_presented(server, self.index);
         if (self.timing.availability_enabled) self.timing.last_callback_done_ns = nowNs();
+        if (self.timed_variable != self.vrr.on) {
+            if (server.outputs_changed) |tell| tell(server);
+            self.segmentTiming();
+        } else self.vrr.settling = false;
+    }
+
+    // Samples at a variable rate say nothing about missed refreshes at a fixed
+    // one, so each has counters of its own. No frame is on its way here.
+    fn segmentTiming(self: *Controller) void {
+        // Reported with the rate it was measured at.
+        self.reportTiming();
+        self.timed_variable = self.vrr.on;
+        if (!self.kms.timing_enabled) return;
+        std.debug.print("clint-refresh-rate head={d} variable={d}\n", .{ self.index, @intFromBool(self.vrr.on) });
+        self.startTiming();
+        self.kms.timingRestarted();
     }
 
     pub fn pageFlipped(fd: c_int, sequence: c_uint, seconds: c_uint, usec: c_uint, data: ?*anyopaque) callconv(.c) void {

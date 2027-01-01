@@ -153,7 +153,7 @@ pub const ChipMemo = struct {
         return .{
             .x = chip.renderX(now_ms),
             .width = chip.width,
-            .active = chip.toplevel == bar.server.world.toplevels.first(),
+            .active = chip.toplevel == bar.server.world.toplevels.first() and !chip.toplevel.desktop_hidden,
             .needs_attention = chip.toplevel.needs_attention,
             .kind = chip.kind,
             .icon = if (chip.icon) |icon| icon.id else null,
@@ -302,7 +302,7 @@ pub const ChipPaint = struct {
             .icons_only = bar.icons_only,
             .palette = chip_button.palette(),
             .sample = .{
-                .active = chip.toplevel == bar.server.world.toplevels.first(),
+                .active = chip.toplevel == bar.server.world.toplevels.first() and !chip.toplevel.desktop_hidden,
                 .attention = chip.toplevel.needs_attention,
                 .hover = chip.hover.value(now_ms),
                 .press = press_strength,

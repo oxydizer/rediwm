@@ -9,6 +9,11 @@ const Path = c.struct_kms_path;
 const Cursor = c.struct_direct_cursor;
 const Bo = c.struct_gbm_bo;
 const Image = c.pixman_image_t;
+const Admission = @import("native_scanout_admission.zig");
+const Detail = c.struct_kms_scanout_admission;
+fn note(detail: ?*Detail, reason: Admission.Reason) void {
+    if (detail) |item| item.reason = @backingInt(reason);
+}
 const cursor_trace = @import("native_cursor_trace.zig");
 const CursorResult = enum { hidden, hide_failed, skipped_unchanged, moved, moved_unchanged, uploaded_moved, oversize, allocation_failed, upload_failed, move_failed };
 
@@ -47,6 +52,7 @@ const Gpu = struct {
     overlay_alpha_transparent: [2]u64 = @splat(0),
     overlay_padding_pixels: [2]u64 = @splat(0),
     clients: [2]Scan = @splat(.{}),
+    admission_draw_history: Admission.DrawHistory = .{},
     cursor: ?*Bo = null,
     stamp: c.struct_cursor_stamp = .{},
     cursor_width: u32 = 0,
@@ -324,43 +330,200 @@ const Gpu = struct {
 
     // Direct scanout is restricted to the exact, opaque, unconverted image.
     // A visible popup, cursor baked into the scene, crop or transform needs composition.
-    fn fullscreen(self: *Gpu) ?*Image {
+    fn fullscreen(self: *Gpu, detail: ?*Detail) ?*Image {
         const server = self.server;
         const box = server.heads[self.head].pixels;
-        const draw = self.onlyDraw() orelse return null;
-        if (!std.meta.eql(draw.target, box)) return null;
+        const draw = self.onlyDraw(detail) orelse return null;
+        if (!std.meta.eql(draw.target, box)) {
+            note(detail, .target_mismatch);
+            return null;
+        }
         const view: *c.struct_scene_view = draw.view;
         const content = &view.item.content;
         const crop = content.src_box;
         var conversion: [4]f32 = undefined;
-        if (view.surface == null or !view.surface.*.fullscreen or (draw.frame_clip.radius > 0 or draw.frame_clip.sector.radii[1] > 0) or view.mask != null or content.opacity != 1 or content.transform != 0 or
-            c.color_uniforms(view, &conversion, 0) or draw.source.x != 0 or draw.source.y != 0 or
+        if (view.surface == null or !view.surface.*.fullscreen) {
+            note(detail, .not_fullscreen_surface);
+            return null;
+        }
+        if (@import("native_frame_clip.zig").active(draw.frame_clip) or view.mask != null) {
+            note(detail, .clip_or_mask);
+            return null;
+        }
+        if (!@import("native_inactive.zig").directAllowed(content)) {
+            note(detail, .opacity_or_dim);
+            return null;
+        }
+        if (content.transform != 0) {
+            note(detail, .content_transform);
+            return null;
+        }
+        if (c.color_uniforms(view, &conversion, 0)) {
+            note(detail, .color_conversion);
+            return null;
+        }
+        if (draw.source.x != 0 or draw.source.y != 0 or
             draw.source.width != view.item.width or draw.source.height != view.item.height or
-            crop.x != 0 or crop.y != 0 or crop.width != float(box.width) or crop.height != float(box.height)) return null;
+            crop.x != 0 or crop.y != 0 or crop.width != float(box.width) or crop.height != float(box.height))
+        {
+            note(detail, .source_crop);
+            return null;
+        }
         const pixels = view.buffer.*.image;
-        if (c.pixman_image_get_width(pixels) != box.width or c.pixman_image_get_height(pixels) != box.height or
-            c.pixman_image_get_format(pixels) != c.PIXMAN_x8r8g8b8) return null;
+        if (c.pixman_image_get_width(pixels) != box.width or c.pixman_image_get_height(pixels) != box.height) {
+            note(detail, .buffer_size);
+            return null;
+        }
+        const format = c.pixman_image_get_format(pixels);
+        if (detail) |item| item.pixel_format = @intCast(format);
+        if (format != c.PIXMAN_x8r8g8b8) {
+            note(detail, .pixel_format);
+            return null;
+        }
         return pixels;
     }
 
-    fn onlyDraw(self: *Gpu) ?*const c.struct_scene_draw {
+    fn drawRoot(view: *const c.struct_scene_view) u64 {
+        return if (view.surface != null and view.surface.*.root != null) view.surface.*.root.*.map_id else 0;
+    }
+
+    fn isFocusedFullscreen(view: *const c.struct_scene_view, focused: u64) bool {
+        return focused != 0 and drawRoot(view) == focused and view.surface.*.root.*.fullscreen;
+    }
+
+    fn opaqueCoverage(view: *const c.struct_scene_view) @import("native_opaque.zig").Coverage {
+        if (view.surface == null or view != &view.surface.*.visual) return .empty;
+        const surface = view.surface;
+        return @import("native_opaque.zig").coverage(surface.*.opaque_region, surface.*.client_width, surface.*.client_height);
+    }
+
+    fn drawFingerprint(draw: *const c.struct_scene_draw, hash: *std.hash.Wyhash) void {
+        const view: *const c.struct_scene_view = draw.view;
+        const valid = view.buffer != null and view.buffer.*.image != null;
+        const pixel: u32 = if (valid) @intCast(c.pixman_image_get_format(view.buffer.*.image)) else 0;
+        const reason: []const u8 = if (valid) @tagName(@import("native_visibility.zig").coverageReason(draw)) else "missing_buffer";
+        const content = &view.item.content;
+        // Geometry is printed, but animation positions must not consume the
+        // report budget. Deduplicate categorical admission facts instead.
+        inline for (.{ drawRoot(view), view.item.kind, pixel, content.transform, view.mask != null, @import("native_frame_clip.zig").active(draw.frame_clip), @import("native_inactive.zig").directAllowed(content) }) |field| hash.update(std.mem.asBytes(&field));
+        hash.update(reason);
+        hash.update(@tagName(opaqueCoverage(view)));
+    }
+
+    fn printDraw(self: *Gpu, draw: *const c.struct_scene_draw, ordinal: usize, count: usize, candidate_draw: bool) void {
+        const view: *const c.struct_scene_view = draw.view;
+        const content = &view.item.content;
+        const valid = view.buffer != null and view.buffer.*.image != null;
+        const pixel: u32 = if (valid) @intCast(c.pixman_image_get_format(view.buffer.*.image)) else 0;
+        const width = if (valid) c.pixman_image_get_width(view.buffer.*.image) else 0;
+        const height = if (valid) c.pixman_image_get_height(view.buffer.*.image) else 0;
+        const reason: []const u8 = if (valid) @tagName(@import("native_visibility.zig").coverageReason(draw)) else "missing_buffer";
+        const crop = content.src_box;
+        const root = drawRoot(view);
+        const is_fullscreen = root != 0 and view.surface.*.root.*.fullscreen;
+        var conversion: [4]f32 = undefined;
+        const converted = valid and c.color_uniforms(view, &conversion, 0);
+        // Only a live client visual contains its original DMA texture or SHM
+        // snapshot, never an unrelated shell image's destroy-data. This reads
+        // retained metadata only; no DMA import, KMS query, or eligibility change.
+        const layout = if (valid and candidate_draw and view.surface != null and view == &view.surface.*.visual) c.dma_scanout(view.buffer.*.image) else null;
+        const drm_format: u32 = if (layout) |dma| dma.*.format else 0;
+        const modifier: u64 = if (layout) |dma| dma.*.modifier else 0;
+        std.debug.print("clint-scanout-draw head={d} report={d} count={d} index={d} candidate={d} root={d} kind={d} fullscreen={d} target={d},{d},{d},{d} logical={d}x{d} source={d},{d},{d},{d} crop={d},{d},{d},{d} buffer={d}x{d} pixel_format={x} coverage={s} mask={} clip={} opaque_undimmed={} transform={d} conversion={}\n", .{
+            self.head,         self.admission_draw_history.emitted, count,             ordinal,                                                  @intFromBool(candidate_draw),                          root,              view.item.kind, @intFromBool(is_fullscreen),
+            draw.target.x,     draw.target.y,                       draw.target.width, draw.target.height,                                       view.item.width,                                       view.item.height,  draw.source.x,  draw.source.y,
+            draw.source.width, draw.source.height,                  crop.x,            crop.y,                                                   crop.width,                                            crop.height,       width,          height,
+            pixel,             reason,                              view.mask != null, @import("native_frame_clip.zig").active(draw.frame_clip), @import("native_inactive.zig").directAllowed(content), content.transform, converted,
+        });
+        std.debug.print("clint-scanout-draw head={d} report={d} index={d} candidate={d} root={d} opaque_region={s} dma_format={x} dma_modifier={x}\n", .{
+            self.head, self.admission_draw_history.emitted, ordinal, @intFromBool(candidate_draw), root,
+            @tagName(opaqueCoverage(view)), drm_format, modifier,
+        });
+    }
+
+    // Reserve this capped diagnostic for a real focused fullscreen root.
+    // Ordinary desktop and protected scenes cannot spend its report budget.
+    fn reportMultipleDraws(self: *Gpu, items: []const c.struct_scene_draw) void {
+        const server = self.server;
+        if (server.locker != null or server.guard_view != null or server.capture_suspended or server.focused_window == 0) {
+            _ = self.admission_draw_history.changed(null);
+            return;
+        }
+        var sample: Admission.DrawSample = .{};
+        var count: usize = 0;
+        for (items, 0..) |*draw, i| {
+            if (draw.head != self.head) continue;
+            count += 1;
+            const view: *const c.struct_scene_view = draw.view;
+            const eligible = isFocusedFullscreen(view, server.focused_window);
+            sample.observe(i, eligible, eligible and view.surface == view.surface.*.root);
+        }
+        const candidate_index = sample.candidate orelse {
+            _ = self.admission_draw_history.changed(null);
+            return;
+        };
+        const selected_draw = &items[candidate_index];
+        var blocker_index: ?usize = null;
+        for (items, 0..) |*draw, i| {
+            if (draw.head != self.head or i == candidate_index) continue;
+            if (blocker_index == null) blocker_index = i;
+            if (drawRoot(draw.view) != server.focused_window) {
+                blocker_index = i;
+                break;
+            }
+        }
+        const blocker = &items[blocker_index orelse return];
+        var hash = std.hash.Wyhash.init(0);
+        drawFingerprint(selected_draw, &hash);
+        drawFingerprint(blocker, &hash);
+        if (!self.admission_draw_history.changed(hash.final())) return;
+        self.printDraw(selected_draw, candidate_index, count, true);
+        self.printDraw(blocker, blocker_index.?, count, false);
+    }
+
+    fn onlyDraw(self: *Gpu, detail: ?*Detail) ?*const c.struct_scene_draw {
         const draws = &self.server.draws;
         const count = draws.size / @sizeOf(c.struct_scene_draw);
-        if (count == 0) return null;
+        if (count == 0) {
+            if (detail != null) _ = self.admission_draw_history.changed(null);
+            note(detail, .no_draw);
+            return null;
+        }
         const items: [*]const c.struct_scene_draw = @ptrCast(@alignCast(draws.data.?));
         var only: ?*const c.struct_scene_draw = null;
         for (items[0..count]) |*draw| {
             if (draw.head != self.head) continue;
-            if (only != null) return null;
+            if (only != null) {
+                if (detail) |item| {
+                    item.draws_at_least = 2;
+                    self.reportMultipleDraws(items[0..count]);
+                }
+                note(detail, .multiple_draws);
+                return null;
+            }
             only = draw;
         }
+        if (detail != null) _ = self.admission_draw_history.changed(null);
+        if (only != null) {
+            if (detail) |item| item.draws_at_least = 1;
+        } else note(detail, .no_draw);
         return only;
     }
 
-    fn clientFrame(self: *Gpu, slot: c_uint) u32 {
-        const pixels = self.fullscreen() orelse return 0;
-        const layout: *const c.struct_dma_layout = c.dma_scanout(pixels) orelse return 0;
-        if (layout.modifier == c.NATIVE_MOD_INVALID) return 0;
+    fn clientFrame(self: *Gpu, slot: c_uint, detail: ?*Detail) u32 {
+        const pixels = self.fullscreen(detail) orelse return 0;
+        const layout: *const c.struct_dma_layout = c.dma_scanout(pixels) orelse {
+            note(detail, .not_dmabuf_or_inverted);
+            return 0;
+        };
+        if (detail) |item| {
+            item.drm_format = layout.format;
+            item.modifier = layout.modifier;
+        }
+        if (layout.modifier == c.NATIVE_MOD_INVALID) {
+            note(detail, .invalid_modifier);
+            return 0;
+        }
         var data: c.struct_gbm_import_fd_modifier_data = .{
             .width = @intCast(layout.width),
             .height = @intCast(layout.height),
@@ -374,9 +537,13 @@ const Gpu = struct {
             data.offsets[i] = @intCast(layout.offset[i]);
         }
         const client = &self.clients[slot];
-        client.bo = c.gbm_bo_import(self.device, c.GBM_BO_IMPORT_FD_MODIFIER, &data, c.GBM_BO_USE_SCANOUT) orelse return 0;
+        client.bo = c.gbm_bo_import(self.device, c.GBM_BO_IMPORT_FD_MODIFIER, &data, c.GBM_BO_USE_SCANOUT) orelse {
+            note(detail, .gbm_import);
+            return 0;
+        };
         if (!self.register(client)) {
             self.drop(client);
+            note(detail, .fb_register);
             return 0;
         }
         client.client = c.pixman_image_ref(pixels);
@@ -1090,7 +1257,12 @@ export fn kms_cursor_move_only(handle: ?*c.struct_kms_gpu, cursor: *const Cursor
 }
 
 export fn kms_client_frame(handle: ?*c.struct_kms_gpu, slot: c_uint) u32 {
-    return from(handle).?.clientFrame(slot);
+    return from(handle).?.clientFrame(slot, null);
+}
+
+export fn kms_client_frame_diagnose(handle: ?*c.struct_kms_gpu, slot: c_uint, detail: *Detail) u32 {
+    detail.* = .{};
+    return from(handle).?.clientFrame(slot, detail);
 }
 
 export fn kms_gpu_frame(handle: ?*c.struct_kms_gpu, slot: c_uint, cursor: ?*const Cursor) u32 {

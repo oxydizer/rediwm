@@ -972,3 +972,32 @@ test "sticky note cut deletes selected text only after clipboard publication suc
     app.notes.needs_snapshot = false;
     app.notes.save_at = null;
 }
+
+test "native read IPC wallpaper stays when nothing decodes and is only replaced whole" {
+    const t = std.testing;
+    const Image = @import("wallpaper.zig").Image;
+    const Status = @import("native_wallpaper.zig").Status;
+    var app: App = .{ .worker = undefined };
+    defer if (app.wallpaper) |image| std.heap.c_allocator.free(image.pixels);
+    defer app.wallpaper_status.free(std.heap.c_allocator);
+    var red: [4]u32 = @splat(0xffff0000);
+    const picture: Image = .{ .pixels = &red, .w = 2, .h = 2, .mode = .fill };
+    // Nothing yet, and nothing decodes: no picture, and it says so.
+    app.takeWallpaper(null, .{ .request = 1, .configured = "x", .resolved = "/x", .failed = true });
+    try t.expect(app.wallpaper == null and app.wallpaper_revision == 0 and app.wallpaper_status.failed and app.wallpaper_status.loaded == null);
+
+    app.takeWallpaper(picture, .{ .request = 2, .configured = "red", .resolved = "/red", .loaded = "/red" });
+    try t.expect(app.wallpaper_revision == 1 and !app.wallpaper_status.failed and !app.wallpaper_status.kept);
+    for (3..5) |request| {
+        app.takeWallpaper(null, .{ .request = request, .configured = "gone", .resolved = "/gone", .failed = true });
+        try t.expectEqualSlices(u32, &red, app.wallpaper.?.pixels);
+        try t.expect(app.wallpaper_revision == 1);
+        const status: Status = app.wallpaper_status;
+        try t.expect(status.failed and status.kept and status.request == request);
+        try t.expectEqualStrings("/gone", status.resolved.?);
+        try t.expectEqualStrings("/red", status.loaded.?);
+    }
+    // The desktop's local wallpaper has no status, and an empty setting clears it.
+    app.takeWallpaper(null, null);
+    try t.expect(app.wallpaper == null and app.wallpaper_revision == 2);
+}

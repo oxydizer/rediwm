@@ -110,7 +110,7 @@ fn sendPreview(cc: *ControlCenter) !void {
     defer arena.deinit();
     const a = arena.allocator();
     if (server.config.path.len == 0) return;
-    var text: []const u8 = try std.Io.Dir.cwd().readFileAlloc(server.io, server.config.path, a, .limited(1 << 20));
+    var text: []const u8 = try @import("config").path.read(a, server.config.path);
     if (live.theme) text = try loader.withThemeOverrides(a, text, theme.global, server.config.theme_defaults, server.config.theme_base);
     if (live.night_light) text = try setting_save.withNightLight(a, text, "temperature", server.config.night_light.temperature);
     inline for (compositor_keys, 0..) |key, index| {

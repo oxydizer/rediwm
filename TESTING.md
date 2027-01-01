@@ -1194,6 +1194,14 @@ qualify lid close/open, external-monitor removal with the lid closed, suspend
 and resume after unplugging, keyboard lighting and firmware charging-limit
 readback. Keep real power actions out of automated tests.
 
+Run `python3 tests/event_sounds.py` for event sounds: theme inheritance, the
+system bell, IPC, notifications, power edges, Settings' switches and previews,
+with empty sound files and a stand-in for `paplay`. It runs on Clint too,
+where it also plugs simulated devices in and out. The volume keys need
+PipeWire, WirePlumber and `pactl`, and use a private server. `zig build test-event-sounds` covers
+the lookup rules and the playback limits. Clint's login, logout, console
+switches and audible playback need a physical seat.
+
 Run `python3 tests/audio_mute_fade.py` to check the bass and treble filter
 with a private PipeWire server and WirePlumber. It checks mute fades, daemon
 reconnection and uninterrupted playback across a shell restart. On Linux it

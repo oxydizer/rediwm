@@ -14,6 +14,14 @@ pub fn viewDelta(horizontal: bool, dx: f64, dy: f64, scale: f64) f64 {
     return -(if (horizontal) dx else dy) / scale;
 }
 
+/// Scrolling under a drag at `at` along a display that is `length` long, in
+/// px/s: none in the middle, faster the nearer either end.
+pub fn edgeSpeed(length: f64, at: f64) f64 {
+    const zone = std.math.clamp(length / 12, 32, 120);
+    const depth = std.math.clamp(if (at < zone) -(zone - at) / zone else if (at > length - zone) (at - (length - zone)) / zone else 0, -1, 1);
+    return 1600 * depth * @abs(depth);
+}
+
 pub const Release = struct {
     /// The view to settle on, and the speed to start toward it with.
     target: f64,
@@ -89,6 +97,13 @@ test "a release carries the view by its speed, and a canceled one does not" {
     try testing.expectEqual(Release{ .target = 0, .velocity = 0, .column = 0 }, release(strip, 0, .never));
     const empty: TestStrip = .{ .view = -30, .columns = 0 };
     try testing.expectEqual(Release{ .target = 0, .velocity = 0, .column = null }, release(empty, -900, .never));
+}
+
+test "a drag scrolls only near either end, and fastest at the very end" {
+    try testing.expectEqual(@as(f64, 0), edgeSpeed(1200, 600));
+    try testing.expectEqual(@as(f64, -1600), edgeSpeed(1200, 0));
+    try testing.expectEqual(@as(f64, 400), edgeSpeed(1200, 1150));
+    try testing.expectEqual(@as(f64, 1600), edgeSpeed(1200, 1300));
 }
 
 test "focus stays while its column shows, and otherwise follows the view" {

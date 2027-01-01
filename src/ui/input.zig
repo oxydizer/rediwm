@@ -131,7 +131,11 @@ fn proximityTarget(
                 .h = look.track.h,
             };
         },
-        .text_input, .secret_input, .segmented, .swatch,
+        .segmented => |data| {
+            if (!data.hasChoice()) return null;
+            if (data.disabled_options.len > 0 and widget.contains(x, y) and !data.optionEnabled(segmented_widget.indexAt(widget, x) orelse return null)) return null;
+        },
+        .text_input, .secret_input, .swatch,
         .stepper, .arrangement => {},
         else => return null,
     }
@@ -362,6 +366,7 @@ pub fn interactionHit(
         .toggle => |data| !data.disabled,
         .select => |data| !data.disabled,
         .slider => |data| !data.disabled,
+        .segmented => |data| data.disabled_options.len == 0 or (data.hasChoice() and data.optionEnabled(segmented_widget.indexAt(widget, x) orelse return null)),
         else => true,
     };
 
@@ -675,7 +680,8 @@ pub fn isTabFocusable(widget: *const Widget) bool {
         .row => |data| data.state != .disabled,
         .toggle => |data| !data.disabled,
         .slider => |data| !data.disabled,
-        .segmented, .swatch, .stepper, .text_input, .secret_input => true,
+        .segmented => |data| data.hasChoice(),
+        .swatch, .stepper, .text_input, .secret_input => true,
         .checkbox => |data| !data.disabled,
         .select => |data| !data.disabled,
         else => false,

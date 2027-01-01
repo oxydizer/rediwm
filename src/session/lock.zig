@@ -303,7 +303,7 @@ pub const Lock = struct {
         }
         self.destroy();
         if (server.polkit) |agent| agent.resumeAfterLock();
-        if (server.world.toplevels.first()) |top| server.world.focus(top);
+        if (server.world.toplevels.first()) |top| if (!top.desktop_hidden) server.world.focus(top);
         server.scheduleFrames();
         announce(server, false);
     }

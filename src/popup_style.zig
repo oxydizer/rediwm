@@ -92,14 +92,11 @@ pub fn configureGlass(effect: *?*glass.Effect, engine: ?*glass.Engine, node: *sn
 }
 
 pub fn background(renderer: *ui.paint.Renderer, buf: *PanelBuffer, width: f32, height: f32, tail: f32, tip: f32, top: bool, surface: Surface) void {
-    const palette = renderer.palette.?;
-    const border = palette.popup_border orelse palette.border_hover;
     if (surface.material) {
         // The material behind the buffer is the background: only the edge
         // here, so empty layout space shows it and controls keep their own.
         // (Popups paint into a fresh, cleared `PanelBuffer`.)
-        renderer.fillRect(0, 0, width, height, .{ .color = .{ 0, 0, 0, 0 }, .radius = palette.popup_radius, .border_width = 1, .border_color = border });
-        renderer.fillRect(1, 1, width - 2, height - 2, .{ .color = .{ 0, 0, 0, 0 }, .radius = @max(0, palette.popup_radius - 1), .border_width = 1, .border_color = .{ border[0], border[1], border[2], border[3] * 0.18 } });
+        @import("taskbar/preview_frame.zig").paintEdge(renderer, width, height, .{ 0, 0, 0, 0 });
         return;
     }
     if (surface.projected) {

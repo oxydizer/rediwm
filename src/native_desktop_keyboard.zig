@@ -144,6 +144,13 @@ pub fn shortcut(context: ?*anyopaque, code: u32) callconv(.c) c_int {
     const sym = c.xkb_state_key_get_one_sym(state, code + 8);
     const mods: config.keybinds.ModifierMask = .{ .ctrl = self.target.ctrl, .alt = self.target.alt, .shift = self.target.shift, .logo = logo };
     const mapping = @import("native_shortcut.zig");
+    if (mods.ctrl and !mods.alt and !mods.logo and (sym == c.XKB_KEY_Tab or sym == c.XKB_KEY_ISO_Left_Tab) and !self.bar.menuOpen()) {
+        const forward = sym == c.XKB_KEY_Tab and !mods.shift;
+        if (@import("native_tab_group.zig").cycleKey(@ptrCast(@alignCast(self.server)), forward)) |goes| return switch (goes) {
+            .step => if (forward) native.SHORTCUT_TAB_NEXT else native.SHORTCUT_TAB_PREVIOUS,
+            .client => native.SHORTCUT_NONE,
+        };
+    }
     // A loaded configuration is authoritative, including unbound and
     // explicitly disabled shortcuts. Hard-coded defaults are only for
     // the no-configuration recovery path.
@@ -444,6 +451,53 @@ pub fn runEmojiSelection(self: *Host) void {
 pub fn moveModifier(context: ?*anyopaque) callconv(.c) bool {
     const state = from(context).keys.xkb_state orelse return false;
     return c.xkb_state_mod_name_is_active(state, "Mod4", c.XKB_STATE_MODS_EFFECTIVE) > 0;
+}
+
+// Only the open linear row uses this route. Classic's above-Tab and
+// Up/Down actions belong to circular groups, never to the flat MRU list.
+fn linearNavigation(symbol: u32, code: u32, shift: bool) c_int {
+    return navigationAction(symbol, code, shift, false);
+}
+
+fn navigationAction(symbol: u32, code: u32, shift: bool, groups: bool) c_int {
+    const Sym = enum(u32) {
+        Escape = c.XKB_KEY_Escape,
+        Return = c.XKB_KEY_Return,
+        Left = c.XKB_KEY_Left,
+        Right = c.XKB_KEY_Right,
+        Up = c.XKB_KEY_Up,
+        Down = c.XKB_KEY_Down,
+        _,
+    };
+    const sym: Sym = if (symbol == c.XKB_KEY_KP_Enter) .Return else @fromBackingInt(@intCast(symbol));
+    const nav = @import("desktop_model").switcher_keys.navigation(Sym, sym, code, shift);
+    if (nav.dismiss) return native.SWITCHER_DISMISS;
+    if (nav.accept) return native.SWITCHER_ACCEPT;
+    var action: c_int = native.SWITCHER_STAY;
+    if (nav.row) |reverse| action = if (reverse) native.SWITCHER_LEFT else native.SWITCHER_RIGHT;
+    if (groups) {
+        if (nav.window) |reverse| action = if (reverse) native.SWITCHER_UP else native.SWITCHER_DOWN;
+        if (nav.above_tab) |reverse| action |= if (reverse) @as(c_int, native.SWITCHER_ABOVE_REVERSE) else native.SWITCHER_ABOVE;
+    }
+    return action;
+}
+
+pub fn switcherNavigation(context: ?*anyopaque, code: u32) callconv(.c) c_int {
+    if (code > std.math.maxInt(u32) - 8) return native.SWITCHER_STAY;
+    const self = from(context);
+    const state = self.keys.xkb_state orelse return native.SWITCHER_STAY;
+    const sym = c.xkb_state_key_get_one_sym(state, code + 8);
+    return navigationAction(sym, code, self.target.shift, true);
+}
+
+test "native visual switcher follows the translated symbol rather than the hardware position" {
+    try std.testing.expectEqual(native.SWITCHER_ABOVE_REVERSE | native.SWITCHER_DOWN, navigationAction(c.XKB_KEY_Down, 41, true, true));
+    try std.testing.expectEqual(native.SWITCHER_STAY, linearNavigation(c.XKB_KEY_a, 105, false));
+    try std.testing.expectEqual(native.SWITCHER_LEFT, linearNavigation(c.XKB_KEY_Left, 30, false));
+    try std.testing.expectEqual(native.SWITCHER_RIGHT, linearNavigation(c.XKB_KEY_Right, 41, true));
+    try std.testing.expectEqual(native.SWITCHER_STAY, linearNavigation(c.XKB_KEY_Down, 41, false));
+    try std.testing.expectEqual(native.SWITCHER_ACCEPT, linearNavigation(c.XKB_KEY_KP_Enter, 96, false));
+    try std.testing.expectEqual(native.SWITCHER_DISMISS, linearNavigation(c.XKB_KEY_Escape, 31, false));
 }
 
 pub fn switcherModifiers(context: ?*anyopaque) callconv(.c) u32 {

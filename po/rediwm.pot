@@ -539,6 +539,10 @@ msgstr ""
 msgid "Allow connections from this device without asking."
 msgstr ""
 
+#: src/control_center/sections/event_sounds.zig
+msgid "Allow event sounds"
+msgstr ""
+
 #: src/control_center/sections/firewall_cards.zig
 msgid "Allow on home networks"
 msgstr ""
@@ -588,7 +592,7 @@ msgstr ""
 msgid "Always float"
 msgstr ""
 
-#: src/taskbar/window_menu.zig
+#: src/taskbar/window_menu_model.zig
 msgid "Always float this app"
 msgstr ""
 
@@ -600,7 +604,7 @@ msgstr ""
 msgid "Always tile"
 msgstr ""
 
-#: src/taskbar/window_menu.zig
+#: src/taskbar/window_menu_model.zig
 msgid "Always tile this app"
 msgstr ""
 
@@ -1078,6 +1082,10 @@ msgstr ""
 
 #: src/control_center/sections/bluetooth.zig
 msgid "Available Devices"
+msgstr ""
+
+#: src/control_center/sections/input.zig
+msgid "Available only in the native physical session"
 msgstr ""
 
 #: src/widget_factory/pages.zig
@@ -1672,6 +1680,14 @@ msgstr ""
 msgid "Changes the taskbar calendar."
 msgstr ""
 
+#: src/control_center/sections/event_sounds.zig
+msgid "Charger connected"
+msgstr ""
+
+#: src/control_center/sections/event_sounds.zig
+msgid "Charger disconnected"
+msgstr ""
+
 #: src/taskbar/battery.zig
 msgid "Charging"
 msgstr ""
@@ -1680,7 +1696,7 @@ msgstr ""
 msgid "Charging limit"
 msgstr ""
 
-#: src/session/power_policy.zig
+#: src/native_settings.zig
 msgid "Charging limit could not be changed. Check hardware support, permissions and the start threshold."
 msgstr ""
 
@@ -2866,10 +2882,6 @@ msgstr ""
 msgid "Could not save power settings."
 msgstr ""
 
-#: src/control_center/sections/network_proxy.zig
-msgid "Could not save the proxy settings."
-msgstr ""
-
 #: src/desktop/notes.zig
 msgid "Could not save sticky notes."
 msgstr ""
@@ -2892,6 +2904,14 @@ msgstr ""
 
 #: src/control_center/sections/display.zig
 msgid "Could not save the display setting."
+msgstr ""
+
+#: src/control_center/sections/network_proxy.zig
+msgid "Could not save the proxy settings."
+msgstr ""
+
+#: src/control_center/sections/event_sounds.zig
+msgid "Could not save the sound setting."
 msgstr ""
 
 #: src/files/app.zig
@@ -3466,6 +3486,14 @@ msgstr ""
 
 #: src/control_center/sections/bluetooth.zig
 msgid "Device Settings"
+msgstr ""
+
+#: src/control_center/sections/event_sounds.zig
+msgid "Device connected"
+msgstr ""
+
+#: src/control_center/sections/event_sounds.zig
+msgid "Device disconnected"
 msgstr ""
 
 #: src/control_center/sections/printers_details.zig
@@ -4060,7 +4088,7 @@ msgstr ""
 msgid "Enter your response"
 msgstr ""
 
-#: src/files/app_torrent_rows.zig
+#: src/control_center/sections/event_sounds.zig
 msgid "Error"
 msgstr ""
 
@@ -4090,6 +4118,10 @@ msgstr ""
 
 #: src/network/manager_actions.zig
 msgid "Ethernet request failed. Check permissions and try again."
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Event sounds"
 msgstr ""
 
 #: src/clock/paint.zig
@@ -4452,7 +4484,7 @@ msgstr ""
 msgid "Flipped 90°"
 msgstr ""
 
-#: src/taskbar/window_menu.zig
+#: src/taskbar/window_menu_model.zig
 msgid "Float"
 msgstr ""
 
@@ -4604,7 +4636,7 @@ msgstr ""
 msgid "Food"
 msgstr ""
 
-#: src/taskbar/window_menu.zig
+#: src/taskbar/window_menu_model.zig
 msgid "Force Close"
 msgstr ""
 
@@ -4636,7 +4668,7 @@ msgstr ""
 msgid "Forget Device"
 msgstr ""
 
-#: src/taskbar/window_menu.zig
+#: src/taskbar/window_menu_model.zig
 msgid "Forget choice for this app"
 msgstr ""
 
@@ -4908,6 +4940,10 @@ msgstr ""
 msgid "Hide after"
 msgstr ""
 
+#: src/control_center/sections/shortcut_catalog.zig
+msgid "Hide every window, or bring back the hidden ones."
+msgstr ""
+
 #: src/control_center/sections/firewall.zig
 msgid "High"
 msgstr ""
@@ -5110,6 +5146,10 @@ msgstr ""
 
 #: src/control_center/sections/shortcut_catalog.zig
 msgid "Increase the focused window's size."
+msgstr ""
+
+#: src/control_center/sections/input.zig
+msgid "Independent. All physical touchpads; 500 ms after typing."
 msgstr ""
 
 #: src/control_center/sections/region.zig
@@ -5794,7 +5834,7 @@ msgstr ""
 msgid "Low"
 msgstr ""
 
-#: src/native_desktop_services.zig
+#: src/control_center/sections/event_sounds.zig
 msgid "Low battery"
 msgstr ""
 
@@ -5878,7 +5918,7 @@ msgstr ""
 msgid "Materials"
 msgstr ""
 
-#: src/taskbar/native_window_menu.zig
+#: src/window_grid.zig
 msgid "Maximize"
 msgstr ""
 
@@ -5994,7 +6034,7 @@ msgstr ""
 msgid "Mini map position"
 msgstr ""
 
-#: src/taskbar/native_window_menu.zig
+#: src/window_grid.zig
 msgid "Minimize"
 msgstr ""
 
@@ -6390,8 +6430,16 @@ msgstr ""
 msgid "New Window"
 msgstr ""
 
+#: src/control_center/sections/event_sounds.zig
+msgid "New chat message"
+msgstr ""
+
 #: src/control_center/sections/desktop.zig
 msgid "New column width"
+msgstr ""
+
+#: src/control_center/sections/event_sounds.zig
+msgid "New email"
 msgstr ""
 
 #: src/desktop/app_actions.zig
@@ -6722,6 +6770,10 @@ msgstr ""
 msgid "No single rule opens this port; check the rules list."
 msgstr ""
 
+#: src/control_center/sections/event_sounds.zig
+msgid "No sound can be played: the program {name} is not installed."
+msgstr ""
+
 #: src/share_picker/app.zig
 msgid "No sources available."
 msgstr ""
@@ -6914,7 +6966,7 @@ msgstr ""
 msgid "Nothing was blocked recently."
 msgstr ""
 
-#: src/notifications/toast.zig
+#: src/control_center/sections/event_sounds.zig
 msgid "Notification"
 msgstr ""
 
@@ -7560,12 +7612,16 @@ msgstr ""
 msgid "Places is full"
 msgstr ""
 
-#: src/files/app_audio.zig
+#: src/control_center/sections/event_sounds.zig
 msgid "Play"
 msgstr ""
 
 #: src/clock/paint.zig
 msgid "Play a chime for timers and alarms"
+msgstr ""
+
+#: src/control_center/sections/event_sounds.zig
+msgid "Play sounds for desktop events"
 msgstr ""
 
 #: src/volume_view.zig
@@ -9370,6 +9426,10 @@ msgstr ""
 msgid "Show"
 msgstr ""
 
+#: src/control_center/sections/shortcut_catalog.zig
+msgid "Show Desktop"
+msgstr ""
+
 #: src/control_center/search_index.zig
 msgid "Show Home"
 msgstr ""
@@ -9400,6 +9460,10 @@ msgstr ""
 
 #: src/control_center/sections/region.zig
 msgid "Show day"
+msgstr ""
+
+#: src/ipc/handlers_widgets.zig
+msgid "Show desktop"
 msgstr ""
 
 #: src/files/app_menu.zig
@@ -9446,6 +9510,10 @@ msgstr ""
 msgid "Show window chrome"
 msgstr ""
 
+#: src/taskbar/capture_tip.zig
+msgid "Show windows"
+msgstr ""
+
 #: src/control_center/sections/appearance.zig
 msgid "Showing and hiding windows"
 msgstr ""
@@ -9460,6 +9528,14 @@ msgstr ""
 
 #: src/control_center/sections/printers_details.zig
 msgid "Sides: {sides}"
+msgstr ""
+
+#: src/control_center/sections/event_sounds.zig
+msgid "Sign in"
+msgstr ""
+
+#: src/control_center/sections/event_sounds.zig
+msgid "Sign out"
 msgstr ""
 
 #: src/session/lock_input.zig
@@ -9480,6 +9556,10 @@ msgstr ""
 
 #: src/control_center/sections/network_details.zig
 msgid "Signal"
+msgstr ""
+
+#: src/control_center/sections/event_sounds.zig
+msgid "Signing in and out, power, devices, volume and notifications. Do not disturb keeps them silent."
 msgstr ""
 
 #: src/session/greeter.zig
@@ -9672,6 +9752,10 @@ msgstr ""
 
 #: src/files/app_menu.zig
 msgid "Sort…"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Sound theme"
 msgstr ""
 
 #: src/theme_editor/dial.zig
@@ -9890,7 +9974,7 @@ msgstr ""
 msgid "Store"
 msgstr ""
 
-#: src/taskbar/native_settings.zig
+#: src/control_center/sections/input.zig
 msgid "Strict disable while typing"
 msgstr ""
 
@@ -10072,6 +10156,10 @@ msgstr ""
 
 #: src/system_monitor/app.zig
 msgid "System Monitor"
+msgstr ""
+
+#: src/control_center/sections/event_sounds.zig
+msgid "System bell"
 msgstr ""
 
 #: src/printing/admin.zig
@@ -10374,7 +10462,7 @@ msgstr ""
 msgid "The commit message is too long"
 msgstr ""
 
-#: src/session/power_policy.zig
+#: src/native_power_policy.zig
 msgid "The configured power mode is unavailable."
 msgstr ""
 
@@ -10614,6 +10702,10 @@ msgstr ""
 msgid "The selection is applied but could not be saved, so it is temporary. Pick it again to retry saving."
 msgstr ""
 
+#: src/control_center/sections/event_sounds.zig
+msgid "The sound could not be played."
+msgstr ""
+
 #: src/printing/admin.zig
 msgid "The system service manager is unavailable."
 msgstr ""
@@ -10628,6 +10720,14 @@ msgstr ""
 
 #: src/theme_editor/app_model.zig
 msgid "The text is not a valid theme"
+msgstr ""
+
+#: src/control_center/sections/event_sounds.zig
+msgid "The theme has no sound for this event."
+msgstr ""
+
+#: src/control_center/sections/event_sounds.zig
+msgid "The theme keeps this event silent."
 msgstr ""
 
 #: src/control_center/sections/appearance_sections.zig
@@ -10814,6 +10914,10 @@ msgstr ""
 msgid "This theme has no relief (relief_depth is 0), so it is shown at depth 2."
 msgstr ""
 
+#: src/control_center/sections/event_sounds.zig
+msgid "This theme has no sounds for these events, and no other theme replaces them."
+msgstr ""
+
 #: src/desktop/watcher.zig
 msgid "This volume is no longer available."
 msgstr ""
@@ -10838,7 +10942,7 @@ msgstr ""
 msgid "Tick the file to download it"
 msgstr ""
 
-#: src/taskbar/window_menu.zig
+#: src/taskbar/window_menu_model.zig
 msgid "Tile"
 msgstr ""
 
@@ -11042,6 +11146,10 @@ msgstr ""
 msgid "Traffic passing through this computer, for virtual machines or sharing a connection."
 msgstr ""
 
+#: src/control_center/sections/event_sounds.zig
+msgid "Transfer finished"
+msgstr ""
+
 #: src/files/torrents.zig
 msgid "Transfer request could not be sent. Please retry."
 msgstr ""
@@ -11132,6 +11240,10 @@ msgstr ""
 
 #: src/control_center/sections/network.zig
 msgid "Turned off"
+msgstr ""
+
+#: src/control_center/sections/event_sounds.zig
+msgid "Turned off, the bell is silent too."
 msgstr ""
 
 #: src/control_center/sections/firewall.zig
@@ -11346,6 +11458,10 @@ msgstr ""
 msgid "Uptime {hours}h {minutes}m"
 msgstr ""
 
+#: src/control_center/sections/event_sounds.zig
+msgid "Urgent notification"
+msgstr ""
+
 #: src/control_center/sections/region.zig
 msgid "Use 24-hour time"
 msgstr ""
@@ -11498,6 +11614,10 @@ msgstr ""
 msgid "Volume Up"
 msgstr ""
 
+#: src/control_center/sections/event_sounds.zig
+msgid "Volume changed"
+msgstr ""
+
 #: src/control_center/presentation.zig
 msgid "Volume, microphones and output devices."
 msgstr ""
@@ -11533,6 +11653,10 @@ msgstr ""
 
 #: src/control_center/sections/printers.zig
 msgid "Wait for the current printer operation to finish."
+msgstr ""
+
+#: src/control_center/sections/event_sounds.zig
+msgid "Wait until a sound has ended."
 msgstr ""
 
 #: src/polkit/dialog.zig
@@ -12171,7 +12295,7 @@ msgstr ""
 msgid "drag drop windows"
 msgstr ""
 
-#: src/notifications/toast.zig
+#: src/notifications/toast_view.zig
 msgid "earlier"
 msgstr ""
 
@@ -12193,6 +12317,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "enable apps launcher"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "event sounds bell notification"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -12432,10 +12560,14 @@ msgid "music play sound mp3 flac wav files"
 msgstr ""
 
 #: src/control_center/search_index.zig
+msgid "notification alert bell login chime beep mute"
+msgstr ""
+
+#: src/control_center/search_index.zig
 msgid "notification percent"
 msgstr ""
 
-#: src/notifications/toast.zig
+#: src/notifications/toast_view.zig
 msgid "now"
 msgstr ""
 
@@ -13063,11 +13195,11 @@ msgid_plural "{count} windows"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/notifications/toast.zig
+#: src/notifications/toast_view.zig
 msgid "{count}h ago"
 msgstr ""
 
-#: src/notifications/toast.zig
+#: src/notifications/toast_view.zig
 msgid "{count}m ago"
 msgstr ""
 

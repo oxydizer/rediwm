@@ -13,6 +13,9 @@ const note = state_note.changed;
 const TestLease = @import("native_test_key_lease.zig").Lease;
 const ButtonLease = @import("native_test_button_lease.zig").Lease;
 const ScrollLease = @import("native_test_scroll_lease.zig").Lease;
+const Kinetic = @import("native_touchpad_physics.zig");
+const kinetic_capability = @import("native_touchpad_capability.zig");
+const log_kinetic = std.log.scoped(.touchpad_physics);
 const HeldKeys = @import("native_held_keys.zig").For(?*c.struct_libinput_device);
 const keyboard_group = @import("native_keyboard_group.zig");
 const switcher = @import("native_switcher.zig");
@@ -27,6 +30,20 @@ const Physical = struct {
     seat: *c.struct_libinput_seat,
     keyboard: ?strict_dwt.Keyboard,
     pad: ?strict_dwt.Pointer,
+    // Opt-in experiment tracks the real axes even during DWT suppression;
+    // a sequence cannot acquire a new target after its first axis event.
+    finger_axes: u2 = 0,
+};
+
+const KineticSample = struct {
+    device: *c.struct_libinput_device,
+    frame: Kinetic.Frame,
+    time_ns: u64,
+};
+
+const KineticSnapshot = struct {
+    scope: Kinetic.Scope,
+    target: c.struct_desktop_kinetic_target,
 };
 
 const Device = struct {
@@ -53,20 +70,40 @@ const Input = struct {
     motion: c.struct_direct_motion = .{},
     touch_settings: c.struct_direct_touches = .{},
     state: ?*c.struct_xkb_state = null,
+    /// `settings.keymap` for clients to read.
+    shared: struct { fd: c_int = -1, size: u32 = 0 } = .{},
+    /// The seat still has the layout of an outside keyboard.
+    foreign: bool = false,
     arrow: ?*c.pixman_image_t = null,
     // Distinct from a client image's revisions, so a new arrow is uploaded.
     arrow_revision: u64 = 0,
     pictures: @import("native_cursor_pictures.zig") = .{},
     keyboards: i32 = 0,
+    /// The devices present at the start have all been read.
+    listed: bool = false,
     pointers: i32 = 0,
     touches: i32 = 0,
     // Every keyboard, and the keys down on it whoever consumed them.
     held: HeldKeys = .{},
+    gesturing: ?struct { device: ?*c.struct_libinput_device, kind: c.enum_seat_gesture, shell: bool } = null,
     // Keys that asked for a console, until each is up again.
     console_keys: std.StaticBitSet(key_count) = .empty,
     test_keys: TestLease = .{},
     test_button: ?ButtonLease = null,
     test_scroll: ?ScrollLease = null,
+    kinetic: ?Kinetic.Api = null,
+    kinetic_global: ?*kinetic_capability.Global = null,
+    kinetic_lease: ?Kinetic.Scope = null,
+    kinetic_timer: ?*c.struct_wl_event_source = null,
+    coast_started_ns: u64 = 0,
+    coast_ticks: u32 = 0,
+    coast_pixels: f64 = 0,
+    kinetic_observed: u32 = 0,
+    // Diagnostic proof only: one reason per admitted/raw gesture, bounded per session.
+    kinetic_diag_reported: bool = false,
+    kinetic_diag_budget: u8 = 64,
+    kinetic_diag_continuous_seen: bool = false,
+    kinetic_last_observed_ns: u64 = 0,
     test_button_dispatching: bool = false,
     test_button_reset_pending: bool = false,
     test_dispatching: bool = false,
@@ -84,23 +121,29 @@ const Input = struct {
         alloc.destroy(device);
     }
 
-    // The compositor has already changed into its private runtime. Only a
-    // read-only descriptor is shared with clients, even for old seat versions.
-    fn sharedKeymap(text: []const u8) ?c_int {
-        var path = ".native-keymap-XXXXXX".*;
-        const writer = c.mkstemp(&path);
-        if (writer < 0) return null;
-        defer _ = c.close(writer);
-        const reader = c.open(&path, c.O_RDONLY | c.O_CLOEXEC | c.O_NOFOLLOW);
-        const unlinked = c.unlink(&path) == 0;
-        if (unlinked and reader >= 0 and text.len <= std.math.maxInt(u32) and
-            c.write(writer, text.ptr, text.len) == @as(isize, @intCast(text.len))) return reader;
-        if (reader >= 0) _ = c.close(reader);
-        return null;
+    fn sendKeymap(self: *Input) bool {
+        const fd = c.fcntl(self.shared.fd, c.F_DUPFD_CLOEXEC, @as(c_int, 0));
+        if (fd < 0) return false;
+        c.seat_keyboard_events.keymap.?(self.seat, null, c.WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, fd, self.shared.size);
+        return true;
+    }
+
+    /// Before anything is typed here: an outside keyboard may have typed last.
+    fn ownLayout(self: *Input) void {
+        if (self.seat.server.*.leave_outside_layout) |leave| if (leave(self.seat)) {
+            self.foreign = true;
+        };
+        if (!self.foreign or self.state == null) return;
+        if (!self.sendKeymap()) return std.log.warn("the real keyboard has no layout: out of file descriptors", .{});
+        self.foreign = false;
+        self.sendModifiers();
     }
 
     fn startKeyboard(self: *Input) bool {
         const map: ?*c.struct_xkb_keymap = @ptrCast(self.settings.keymap);
+        if (self.seat.server.*.leave_outside_layout) |leave| if (leave(self.seat)) {
+            self.foreign = true;
+        };
         self.state = c.xkb_state_new(map) orelse return false;
         // Preserve the last confirmed locked layout over VT pauses, output
         // sleep, or removal and replacement of the physical keyboard.
@@ -109,9 +152,16 @@ const Input = struct {
         if (text == null) return false;
         defer c.free(text);
         const size = c.strlen(text) + 1;
-        const reader = sharedKeymap(text[0..size]) orelse return false;
+        const previous = self.shared;
+        self.shared = .{ .fd = @import("native_shared_keymap.zig").share(text[0..size]) orelse return false, .size = @intCast(size) };
+        if (!self.sendKeymap()) {
+            _ = c.close(self.shared.fd);
+            self.shared = previous;
+            return false;
+        }
+        if (previous.fd >= 0) _ = c.close(previous.fd);
+        self.foreign = false;
         const handlers = &c.seat_keyboard_events;
-        handlers.keymap.?(self.seat, null, c.WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, reader, @intCast(size));
         handlers.repeat_info.?(self.seat, null, self.settings.rate, self.settings.delay);
         var keys: c.struct_wl_array = .{};
         handlers.enter.?(self.seat, null, 0, null, &keys);
@@ -168,13 +218,24 @@ const Input = struct {
         return one != null and two != null and c.strcmp(one, two) == 0;
     }
 
+    fn anyPointer(self: *const Input) bool {
+        return self.pointers != 0 or (self.events != null and self.seat.server.*.virtual_pointers != 0);
+    }
+
+    /// A virtual one does not wake the keyboard of a locked seat.
+    fn anyKeyboard(self: *const Input) bool {
+        const server: *Server = self.seat.server;
+        return self.keyboards != 0 or (self.events != null and server.virtual_keyboards != 0 and
+            (server.locker == null or self.seat.capabilities & c.WL_SEAT_CAPABILITY_KEYBOARD != 0));
+    }
+
     fn capabilities(self: *Input) bool {
         const seat = self.seat;
         const server: *Server = seat.server;
         const old = seat.capabilities;
         var flags: u32 = 0;
-        if (self.keyboards != 0) flags |= c.WL_SEAT_CAPABILITY_KEYBOARD;
-        if (self.pointers != 0 or self.touches != 0) flags |= c.WL_SEAT_CAPABILITY_POINTER;
+        if (self.anyKeyboard()) flags |= c.WL_SEAT_CAPABILITY_KEYBOARD;
+        if (self.anyPointer() or self.touches != 0) flags |= c.WL_SEAT_CAPABILITY_POINTER;
         if (self.touches != 0) flags |= c.WL_SEAT_CAPABILITY_TOUCH;
         if (flags == old) return true;
         const lost = old & ~flags;
@@ -182,6 +243,7 @@ const Input = struct {
         if (lost & c.WL_SEAT_CAPABILITY_TOUCH != 0) c.seat_touch_events.cancel.?(&seat.touch, null);
         if (lost & c.WL_SEAT_CAPABILITY_POINTER != 0) c.seat_pointer_events.leave.?(seat, null, 0, null);
         if (lost & c.WL_SEAT_CAPABILITY_KEYBOARD != 0) {
+            if (server.forget_outside_keys) |forget| forget(seat);
             c.seat_keyboard_events.leave.?(seat, null, 0, null);
             c.xkb_state_unref(self.state);
             self.state = null;
@@ -257,7 +319,10 @@ const Input = struct {
         if (device) |physical_device| {
             if (added) {
                 if (!self.addPhysical(physical_device)) return false;
-            } else self.removePhysical(physical_device);
+            } else {
+                self.removePhysical(physical_device);
+                if (self.gesturing) |running| if (running.device == device) self.endGesture(true);
+            }
         }
         const delta: i32 = if (added) 1 else -1;
         if (c.libinput_device_has_capability(device, c.LIBINPUT_DEVICE_CAP_KEYBOARD) != 0) {
@@ -350,6 +415,7 @@ const Input = struct {
             self.seat.start_tap = 0;
             return;
         }
+        self.ownLayout();
         c.seat_physical_key(self.seat, time, code, @intFromBool(pressed), genuine);
         if (c.xkb_state_update_key(state, code + 8, if (pressed) c.XKB_KEY_DOWN else c.XKB_KEY_UP) == 0) return;
         self.emitModifiers();
@@ -396,6 +462,7 @@ const Input = struct {
         try self.test_keys.transition(caller, code, pressed);
         server.cancel_test_keys = testSeatCancel;
         const time: u32 = @truncate(@import("platform").clock.monotonicNs() / std.time.ns_per_ms);
+        self.ownLayout();
         self.test_dispatching = true;
         c.seat_keyboard_events.key.?(seat, null, 0, time, code, @intFromBool(pressed));
         _ = c.xkb_state_update_key(state, code + 8, if (pressed) c.XKB_KEY_DOWN else c.XKB_KEY_UP);
@@ -417,6 +484,11 @@ const Input = struct {
     }
 
     fn emitModifiers(self: *Input) void {
+        self.ownLayout();
+        self.sendModifiers();
+    }
+
+    fn sendModifiers(self: *Input) void {
         const state = self.state orelse return;
         self.seat.server.*.direct_keyboard_group = c.xkb_state_serialize_layout(state, c.XKB_STATE_LAYOUT_LOCKED);
         c.seat_keyboard_events.modifiers.?(
@@ -432,8 +504,22 @@ const Input = struct {
 
     fn pointer(self: *Input, device: ?*c.struct_libinput_device, event: ?*c.struct_libinput_event_pointer, kind: EventType) void {
         var axes = [2]bool{ true, true };
+        var kinetic_sample: ?KineticSample = null;
         if (device) |source| if (self.physical.getPtr(source)) |physical| {
             if (physical.pad) |*pad| {
+                // Read the same libinput finger axes already owned by this
+                // seat, not raw contacts, wheel detents, or synthetic input.
+                if (self.kinetic != null and kind == c.LIBINPUT_EVENT_POINTER_SCROLL_FINGER) {
+                    var values: [2]?f64 = .{ null, null };
+                    inline for (.{ c.LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL, c.LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL }, 0..) |axis, i| {
+                        if (c.libinput_event_pointer_has_axis(event, axis) != 0)
+                            values[i] = c.libinput_event_pointer_get_scroll_value(event, axis);
+                    }
+                    const frame = Kinetic.Frame.from(physical.finger_axes, values);
+                    physical.finger_axes = frame.after;
+                    if (frame.begins()) self.kinetic_diag_reported = false;
+                    kinetic_sample = .{ .device = source, .frame = frame, .time_ns = c.libinput_event_pointer_get_time_usec(event) *| 1000 };
+                }
                 const enabled = pointer_devices.strictEnabled(&self.pointer_settings, source);
                 pad.enabled_once = pad.enabled_once or enabled;
                 const blocked = enabled and self.typing(physical.seat, c.libinput_event_pointer_get_time_usec(event));
@@ -447,7 +533,13 @@ const Input = struct {
                             axes[index] = c.libinput_event_pointer_has_axis(event, axis) != 0 and
                                 pad.axis(index, c.libinput_event_pointer_get_scroll_value(event, axis) != 0, blocked);
                         }
-                        if (!axes[0] and !axes[1]) return;
+                        if (!axes[0] and !axes[1]) {
+                            if (kinetic_sample != null) {
+                                self.kineticRefuse("dwt_axis", 0);
+                                self.cancelKinetic();
+                            }
+                            return;
+                        }
                     },
                     else => if (blocked) {
                         if (kind == c.LIBINPUT_EVENT_POINTER_MOTION and relative_trace.interested(self.seat))
@@ -471,7 +563,12 @@ const Input = struct {
             },
             c.LIBINPUT_EVENT_POINTER_MOTION => false,
             c.LIBINPUT_EVENT_POINTER_MOTION_ABSOLUTE => true,
-            else => return scroll(seat, event, kind, axes),
+            else => {
+                if (self.kinetic != null and kind == c.LIBINPUT_EVENT_POINTER_SCROLL_FINGER)
+                    return self.kineticScroll(event, axes, kinetic_sample);
+                if (kind == c.LIBINPUT_EVENT_POINTER_SCROLL_WHEEL and titleWheel(seat, device, event)) return;
+                return scroll(seat, event, kind, axes);
+            },
         };
         const layout = server.logical;
         var x: f64 = undefined;
@@ -516,7 +613,70 @@ const Input = struct {
         }
         if (server.cursor_motion_probe) |probe|
             probe(server, c.libinput_event_pointer_get_time_usec(event) *| 1000, dispatch_ns);
-        @import("native_repaint_origin.zig").emit(server, .direct_input_pointer);
+        if (!seat.motion_waiting) @import("native_repaint_origin.zig").emit(server, .direct_input_pointer);
+    }
+
+    /// The seat has one gesture at a time, from the device that began the last
+    /// one, and whoever got the begin keeps it to the end.
+    fn gesture(self: *Input, device: ?*c.struct_libinput_device, event: ?*c.struct_libinput_event_gesture, kind: EventType) void {
+        const seat = self.seat;
+        const time = c.libinput_event_gesture_get_time(event);
+        const Step = enum { begin, update, end };
+        const what: c.enum_seat_gesture, const step: Step = switch (kind) {
+            c.LIBINPUT_EVENT_GESTURE_SWIPE_BEGIN => .{ c.GESTURE_SWIPE, .begin },
+            c.LIBINPUT_EVENT_GESTURE_SWIPE_UPDATE => .{ c.GESTURE_SWIPE, .update },
+            c.LIBINPUT_EVENT_GESTURE_SWIPE_END => .{ c.GESTURE_SWIPE, .end },
+            c.LIBINPUT_EVENT_GESTURE_PINCH_BEGIN => .{ c.GESTURE_PINCH, .begin },
+            c.LIBINPUT_EVENT_GESTURE_PINCH_UPDATE => .{ c.GESTURE_PINCH, .update },
+            c.LIBINPUT_EVENT_GESTURE_PINCH_END => .{ c.GESTURE_PINCH, .end },
+            c.LIBINPUT_EVENT_GESTURE_HOLD_BEGIN => .{ c.GESTURE_HOLD, .begin },
+            c.LIBINPUT_EVENT_GESTURE_HOLD_END => .{ c.GESTURE_HOLD, .end },
+            else => return,
+        };
+        const installed = comptime @hasDecl(@import("root"), "Host");
+        const strips = if (installed) @import("native_strip_gesture.zig") else {};
+        if (step == .begin) {
+            seat.start_tap = 0;
+            if (what != c.GESTURE_HOLD) c.idle_activity(seat);
+            // A palm that rests while its owner types begins nothing.
+            if (device) |source| if (self.physical.getPtr(source)) |physical| if (physical.pad != null and
+                pointer_devices.strictEnabled(&self.pointer_settings, source) and self.typing(physical.seat, c.libinput_event_gesture_get_time_usec(event))) return;
+            // Fingers that rest elsewhere take nothing over; a swipe or pinch does.
+            if (what == c.GESTURE_HOLD) if (self.gesturing) |running| if (running.device != device) return;
+            self.endGesture(false);
+            const fingers = c.libinput_event_gesture_get_finger_count(event);
+            var shell = false;
+            if (installed) switch (what) {
+                c.GESTURE_SWIPE => shell = strips.swipeBegin(seat, fingers),
+                c.GESTURE_PINCH => strips.end(seat, false),
+                else => {},
+            };
+            self.gesturing = .{ .device = device, .kind = what, .shell = shell };
+            if (!shell) c.gesture_begin(seat, what, time, @intCast(fingers));
+            return;
+        }
+        const running = self.gesturing orelse return;
+        if (running.device != device or running.kind != what) return;
+        const dx = if (step == .update) c.libinput_event_gesture_get_dx(event) else 0;
+        const dy = if (step == .update) c.libinput_event_gesture_get_dy(event) else 0;
+        const canceled = step == .end and c.libinput_event_gesture_get_cancelled(event) != 0;
+        if (step == .end) self.gesturing = null;
+        if (running.shell) {
+            if (installed) if (step == .update) strips.swipeUpdate(seat, dx, dy) else strips.swipeEnd(seat, canceled);
+            return;
+        }
+        if (step == .end) return c.gesture_end(seat, time, canceled);
+        const pinch = what == c.GESTURE_PINCH;
+        c.gesture_update(seat, time, c.wl_fixed_from_double(dx), c.wl_fixed_from_double(dy), c.wl_fixed_from_double(if (pinch) c.libinput_event_gesture_get_scale(event) else 1), c.wl_fixed_from_double(if (pinch) c.libinput_event_gesture_get_angle_delta(event) else 0));
+    }
+
+    /// Without the fingers: another gesture came, or (`lost`) its touchpad went.
+    /// A strip comes to rest; a client hears that it was cancelled.
+    fn endGesture(self: *Input, lost: bool) void {
+        const running = self.gesturing orelse return;
+        self.gesturing = null;
+        if (!running.shell) return c.gesture_end(self.seat, c.frame_time_ms(), true);
+        if (comptime @hasDecl(@import("root"), "Host")) @import("native_strip_gesture.zig").swipeEnd(self.seat, lost);
     }
 
     fn touch(self: *Input, device: ?*c.struct_libinput_device, event: ?*c.struct_libinput_event_touch, kind: EventType) void {
@@ -551,8 +711,26 @@ const Input = struct {
         if (self.test_button != null) cancelTestButton(self, null, false);
         if (self.test_scroll != null) cancelTestScroll(self, null, false);
         const kind = c.libinput_event_get_type(event);
+        // The deprecated POINTER_AXIS compatibility event accompanies the
+        // modern scroll events. It is already ignored by the dispatcher below;
+        // do not treat it as a separate physical interruption of a finger lease.
+        // All other physical events still revoke the coast as before.
+        if (self.kinetic != null and kind != c.LIBINPUT_EVENT_POINTER_SCROLL_FINGER and kind != c.LIBINPUT_EVENT_POINTER_AXIS) {
+            if (kind == c.LIBINPUT_EVENT_POINTER_SCROLL_CONTINUOUS and !self.kinetic_diag_continuous_seen) {
+                self.kinetic_diag_continuous_seen = true;
+                log_kinetic.info("ignored nonfinger continuous scroll", .{});
+            }
+            if (self.kinetic_lease != null and self.kinetic_timer == null)
+                self.kineticRefuse("intervening_physical_event", @intCast(kind));
+            self.cancelKinetic();
+        }
         switch (kind) {
-            c.LIBINPUT_EVENT_DEVICE_ADDED, c.LIBINPUT_EVENT_DEVICE_REMOVED => return self.changeDevice(c.libinput_event_get_device(event), kind == c.LIBINPUT_EVENT_DEVICE_ADDED),
+            c.LIBINPUT_EVENT_DEVICE_ADDED, c.LIBINPUT_EVENT_DEVICE_REMOVED => {
+                const device = c.libinput_event_get_device(event);
+                const added = kind == c.LIBINPUT_EVENT_DEVICE_ADDED;
+                if (!self.changeDevice(device, added)) return false;
+                if (self.listed) self.tellDesktop(device, added);
+            },
             c.LIBINPUT_EVENT_KEYBOARD_KEY => self.key(c.libinput_event_get_device(event), c.libinput_event_get_keyboard_event(event)),
             c.LIBINPUT_EVENT_POINTER_MOTION,
             c.LIBINPUT_EVENT_POINTER_MOTION_ABSOLUTE,
@@ -561,7 +739,15 @@ const Input = struct {
             c.LIBINPUT_EVENT_POINTER_SCROLL_FINGER,
             c.LIBINPUT_EVENT_POINTER_SCROLL_CONTINUOUS,
             => self.pointer(c.libinput_event_get_device(event), c.libinput_event_get_pointer_event(event), kind),
-            c.LIBINPUT_EVENT_GESTURE_SWIPE_BEGIN, c.LIBINPUT_EVENT_GESTURE_PINCH_BEGIN, c.LIBINPUT_EVENT_GESTURE_HOLD_BEGIN => self.seat.start_tap = 0,
+            c.LIBINPUT_EVENT_GESTURE_SWIPE_BEGIN,
+            c.LIBINPUT_EVENT_GESTURE_SWIPE_UPDATE,
+            c.LIBINPUT_EVENT_GESTURE_SWIPE_END,
+            c.LIBINPUT_EVENT_GESTURE_PINCH_BEGIN,
+            c.LIBINPUT_EVENT_GESTURE_PINCH_UPDATE,
+            c.LIBINPUT_EVENT_GESTURE_PINCH_END,
+            c.LIBINPUT_EVENT_GESTURE_HOLD_BEGIN,
+            c.LIBINPUT_EVENT_GESTURE_HOLD_END,
+            => self.gesture(c.libinput_event_get_device(event), c.libinput_event_get_gesture_event(event), kind),
             c.LIBINPUT_EVENT_TOUCH_DOWN,
             c.LIBINPUT_EVENT_TOUCH_MOTION,
             c.LIBINPUT_EVENT_TOUCH_UP,
@@ -575,12 +761,175 @@ const Input = struct {
 
     fn process(self: *Input) bool {
         if (c.libinput_dispatch(self.context) < 0) return false;
+        // Laying a seam out for every motion that is already in the queue
+        // takes longer than the pointer takes to add more of them.
+        self.seat.gather_motion = true;
+        defer self.seat.gather_motion = false;
         while (c.libinput_get_event(self.context)) |event| {
+            switch (c.libinput_event_get_type(event)) {
+                c.LIBINPUT_EVENT_POINTER_MOTION, c.LIBINPUT_EVENT_POINTER_MOTION_ABSOLUTE => {},
+                // A release or a key finds the seam where the pointer is.
+                else => self.settleMotion(),
+            }
             const ok = self.handle(event);
             c.libinput_event_destroy(event);
             if (!ok) return false;
         }
+        self.settleMotion();
         return true;
+    }
+
+    fn settleMotion(self: *Input) void {
+        const seat = self.seat;
+        if (!seat.motion_waiting) return;
+        seat.motion_waiting = false;
+        const grab = @import("native_seat_grab.zig");
+        if (seat.grab.target != null and grab.gathers(seat)) grab.update(seat);
+        @import("native_repaint_origin.zig").emit(seat.server, .direct_input_pointer);
+    }
+
+    fn kineticRefuse(self: *Input, reason: []const u8, detail: u64) void {
+        if (self.kinetic == null or self.kinetic_diag_reported or self.kinetic_diag_budget == 0) return;
+        self.kinetic_diag_reported = true;
+        self.kinetic_diag_budget -= 1;
+        log_kinetic.info("refuse reason={s} detail={d} observed_frames={d}", .{ reason, detail, self.kinetic_observed });
+    }
+
+    fn kineticSnapshot(self: *Input, device: *c.struct_libinput_device) ?KineticSnapshot {
+        const seat = self.seat;
+        const server: *Server = seat.server;
+        const reason: ?[]const u8 = if (self.kinetic == null) "disabled" else if
+            (!scrollAvailable(self)) "seat_unavailable" else if (!seat.panel_hover or seat.hover != null) "not_shell_hover" else if
+            (seat.buttons != 0 or seat.panel_grab or seat.desktop_grab or seat.grab.target != null or seat.transfer != null) "active_grab" else if
+            (seat.protocols.active != null or c.touch_active(&seat.touch)) "constraint_or_touch" else if
+            (seat.depressed != 0 or seat.latched != 0 or self.held.any()) "held_key_or_modifier" else if
+            (self.test_keys.owner != null or self.test_button != null or self.test_scroll != null or
+            self.test_dispatching or self.test_button_dispatching) "private_test_input" else null;
+        if (reason) |r| {
+            self.kineticRefuse(r, 0);
+            return null;
+        }
+        const physical = self.physical.get(device) orelse {
+            self.kineticRefuse("unclassified_device", 0);
+            return null;
+        };
+        if (physical.pad == null) {
+            self.kineticRefuse("not_touchpad", 0);
+            return null;
+        }
+        if (pointer_devices.strictEnabled(&self.pointer_settings, device) and
+            self.typing(physical.seat, @import("platform").clock.monotonicNs() / 1000)) {
+            self.kineticRefuse("strict_dwt", 0);
+            return null;
+        }
+        const host: *const c.struct_desktop_host = server.desktop_input orelse {
+            self.kineticRefuse("host_unavailable", 0);
+            return null;
+        };
+        const get = host.panel_kinetic_target orelse {
+            self.kineticRefuse("host_target_unavailable", 0);
+            return null;
+        };
+        if (host.panel_kinetic_scroll == null) {
+            self.kineticRefuse("host_scroll_unavailable", 0);
+            return null;
+        }
+        var target: c.struct_desktop_kinetic_target = .{};
+        if (!get(host.context, &target)) {
+            // Diagnostic code on refusal only; never used as a target identity.
+            self.kineticRefuse("shell_target_unavailable", target.tree);
+            return null;
+        }
+        return .{
+            .scope = .{ .device = @intFromPtr(device), .epoch = server.capture_epoch, .layout = server.capture_layout_revision,
+                .popup = target.popup, .tree = target.tree, .geometry = target.geometry, .panel = target.panel, .x = seat.x, .y = seat.y },
+            .target = target,
+        };
+    }
+
+    fn cancelKinetic(self: *Input) void {
+        if (self.kinetic_timer == null and self.kinetic_lease == null) return;
+        if (self.kinetic_timer) |timer| {
+            self.kinetic_timer = null;
+            _ = c.wl_event_source_remove(timer);
+            log_kinetic.info("coast_end ticks={d} pixels={d}", .{ self.coast_ticks, self.coast_pixels });
+        }
+        if (self.kinetic_lease != null) {
+            self.kinetic_lease = null;
+            if (self.kinetic) |*api| api.reset(api.state);
+        }
+        self.kinetic_observed = 0;
+        self.kinetic_last_observed_ns = 0;
+    }
+
+    fn armKinetic(self: *Input) void {
+        const timer = c.wl_event_loop_add_timer(c.wl_display_get_event_loop(self.seat.server.*.display), kineticTick, self) orelse {
+            self.cancelKinetic();
+            return;
+        };
+        self.kinetic_timer = timer;
+        self.coast_started_ns = @import("platform").clock.monotonicNs();
+        self.coast_ticks = 0;
+        self.coast_pixels = 0;
+        if (c.wl_event_source_timer_update(timer, 16) < 0) return self.cancelKinetic();
+        log_kinetic.info("coast_begin observed_frames={d} panel={d}", .{ self.kinetic_observed, if (self.kinetic_lease) |lease| lease.panel else 0 });
+    }
+
+    fn kineticScroll(self: *Input, event: ?*c.struct_libinput_event_pointer, axes: [2]bool, sample: ?KineticSample) void {
+        const sc = sample orelse {
+            self.kineticRefuse("unclassified_finger_source", 0);
+            self.cancelKinetic();
+            return scroll(self.seat, event, c.LIBINPUT_EVENT_POINTER_SCROLL_FINGER, axes);
+        };
+        const before = if (sc.frame.admitted(axes)) self.kineticSnapshot(sc.device) else blk: {
+            self.kineticRefuse("axis_not_admitted", 0);
+            break :blk null;
+        };
+        if (sc.frame.begins()) {
+            self.cancelKinetic();
+            if (before) |live| {
+                self.kinetic_lease = live.scope;
+                if (self.kinetic) |*api| api.reset(api.state);
+            }
+        } else if (self.kinetic_lease) |lease| {
+            if (before == null or !lease.matches(before.?.scope) or sc.frame.before == 0 or self.kinetic_timer != null) {
+                self.kineticRefuse("scope_changed_before_live_scroll", 0);
+                self.cancelKinetic();
+            }
+        }
+        // Original live routing, metadata, axis stop and frame. These calls
+        // occur once, synchronously, even when no experimental target exists.
+        scroll(self.seat, event, c.LIBINPUT_EVENT_POINTER_SCROLL_FINGER, axes);
+        const lease = self.kinetic_lease orelse return;
+        const old = before orelse return self.cancelKinetic();
+        const live = self.kineticSnapshot(sc.device) orelse return self.cancelKinetic();
+        if (!lease.matches(old.scope) or !lease.matches(live.scope)) {
+            self.kineticRefuse("scope_changed_after_live_scroll", 0);
+            return self.cancelKinetic();
+        }
+        const api = if (self.kinetic) |*value| value else return self.cancelKinetic();
+        const dy = live.target.offset - old.target.offset;
+        if (dy != 0 and std.math.isFinite(dy)) {
+            // The owned panel consumes only the vertical axis. Observe the logical
+            // pixels it actually moved, once after the entire finger frame.
+            api.observe(api.state, sc.time_ns, 0, dy);
+            self.kinetic_observed +|= 1;
+            self.kinetic_last_observed_ns = sc.time_ns;
+        } else if (sc.frame.values[0] != null and sc.frame.values[0].? != 0) {
+            self.kineticRefuse("live_scroll_did_not_move", 0);
+            return self.cancelKinetic();
+        }
+        if (sc.frame.ends()) {
+            const now = @import("platform").clock.monotonicNs();
+            const status = if (self.kinetic_observed != 0) api.end(api.state, now) else 0;
+            if (self.kinetic_diag_budget != 0 and !self.kinetic_diag_reported) {
+                self.kinetic_diag_reported = true;
+                self.kinetic_diag_budget -= 1;
+                log_kinetic.info("model_end status={d} observed_frames={d} age_ns={d}", .{ status, self.kinetic_observed, now -| self.kinetic_last_observed_ns });
+            }
+            if (status != 1) return self.cancelKinetic();
+            self.armKinetic();
+        }
     }
 
     fn start(self: *Input, host: *const c.struct_desktop_host) bool {
@@ -595,17 +944,49 @@ const Input = struct {
         if (self.context == null or c.libinput_udev_assign_seat(self.context, c.libseat_seat_name(self.session)) != 0) return false;
         // Globals outlive a console switch, which starts input again.
         if (!self.seat.protocols.local and !c.cursor_local_init(&self.seat.cursor)) return false;
+        if (!self.seat.protocols.local and !c.gestures_init(self.seat)) return false;
         if (!c.pointer_local_init(self.seat)) return false;
         self.seat.cursor.local = true;
         const server: *Server = self.seat.server;
         self.events = c.wl_event_loop_add_fd(c.wl_display_get_event_loop(server.display), c.libinput_get_fd(self.context), c.WL_EVENT_READABLE, dispatch, self);
-        return self.events != null and self.process();
+        if (self.events == null or !self.capabilities() or !self.process()) return false;
+        self.listed = true;
+        return true;
+    }
+
+    /// Hardware a person plugs in, not a lid switch. Observes only.
+    fn tellDesktop(self: *Input, device: ?*c.struct_libinput_device, added: bool) void {
+        const host = self.seat.server.*.desktop_input;
+        if (host == null) return;
+        const heard = host.*.device_changed orelse return;
+        inline for (.{ c.LIBINPUT_DEVICE_CAP_KEYBOARD, c.LIBINPUT_DEVICE_CAP_POINTER, c.LIBINPUT_DEVICE_CAP_TOUCH, c.LIBINPUT_DEVICE_CAP_TABLET_TOOL, c.LIBINPUT_DEVICE_CAP_TABLET_PAD }) |capability|
+            if (c.libinput_device_has_capability(device, capability) != 0) return heard(host.*.context, added);
     }
 };
+
+fn titleWheel(seat: *Seat, device: ?*c.struct_libinput_device, event: ?*c.struct_libinput_event_pointer) bool {
+    if (comptime !@hasDecl(@import("root"), "Host")) return false;
+    const axis = c.LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL;
+    if (c.libinput_event_pointer_has_axis(event, axis) == 0) return false;
+    const steps = c.libinput_event_pointer_get_scroll_value_v120(event, axis);
+    // The wheel's physical direction, even where scrolling is inverted.
+    const inverted = c.libinput_device_config_scroll_get_natural_scroll_enabled(device) != 0;
+    return @import("native_title_wheel.zig").turn(seat, c.libinput_event_pointer_get_time(event), if (inverted) -steps else steps);
+}
 
 fn scroll(seat: *Seat, event: ?*c.struct_libinput_event_pointer, kind: EventType, axes: [2]bool) void {
     const time = c.libinput_event_pointer_get_time(event);
     const wheel = kind == c.LIBINPUT_EVENT_POINTER_SCROLL_WHEEL;
+    if (comptime @hasDecl(@import("root"), "Host")) if (kind == c.LIBINPUT_EVENT_POINTER_SCROLL_FINGER) {
+        var way = [2]f64{ 0, 0 };
+        inline for (.{ c.LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL, c.LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL }, 0..) |axis, index| {
+            if (axes[index] and c.libinput_event_pointer_has_axis(event, axis) != 0) way[index] = c.libinput_event_pointer_get_scroll_value(event, axis);
+        }
+        if (@import("native_strip_gesture.zig").finger(seat, way[1], way[0])) {
+            if (way[0] != 0 or way[1] != 0) seat.start_tap = 0;
+            return c.idle_activity(seat);
+        }
+    };
     const handlers = &c.seat_pointer_events;
     handlers.axis_source.?(seat, null, switch (kind) {
         c.LIBINPUT_EVENT_POINTER_SCROLL_WHEEL => c.WL_POINTER_AXIS_SOURCE_WHEEL,
@@ -627,6 +1008,75 @@ fn scroll(seat: *Seat, event: ?*c.struct_libinput_event_pointer, kind: EventType
         }
     }
     handlers.frame.?(seat, null);
+}
+
+fn kineticTick(context: ?*anyopaque) callconv(.c) c_int {
+    const input: *Input = @ptrCast(@alignCast(context orelse return 0));
+    const lease = input.kinetic_lease orelse {
+        input.cancelKinetic();
+        return 0;
+    };
+    const now = @import("platform").clock.monotonicNs();
+    // Independent host bound: never trust a test library to run indefinitely.
+    if (now -| input.coast_started_ns >= 4 * std.time.ns_per_s or input.coast_ticks >= 256) {
+        input.cancelKinetic();
+        return 0;
+    }
+    const device: *c.struct_libinput_device = @ptrFromInt(lease.device);
+    const live = input.kineticSnapshot(device) orelse {
+        input.cancelKinetic();
+        return 0;
+    };
+    if (!lease.matches(live.scope)) {
+        input.cancelKinetic();
+        return 0;
+    }
+    const api = if (input.kinetic) |*value| value else {
+        input.cancelKinetic();
+        return 0;
+    };
+    var dx: f64 = 0;
+    var dy: f64 = 0;
+    const status = api.tick(api.state, now, &dx, &dy);
+    if (!Kinetic.validTick(status, dx, dy)) {
+        input.cancelKinetic();
+        return 0;
+    }
+    input.coast_ticks += 1;
+    if (dy != 0) {
+        const server: *Server = input.seat.server;
+        const host: *const c.struct_desktop_host = server.desktop_input;
+        // Directly mutate only the same retained shell viewport. Never
+        // manufacture a seat axis, frame, input activity, or client event.
+        if (!host.panel_kinetic_scroll.?(host.context, &live.target, dy)) {
+            input.cancelKinetic();
+            return 0;
+        }
+        c.desktop_changed(server);
+        const after = input.kineticSnapshot(device) orelse {
+            input.cancelKinetic();
+            return 0;
+        };
+        if (!lease.matches(after.scope)) {
+            input.cancelKinetic();
+            return 0;
+        }
+        const applied = after.target.offset - live.target.offset;
+        input.coast_pixels += applied;
+        if (@abs(applied - dy) > 0.125) {
+            input.cancelKinetic();
+            return 0;
+        }
+    }
+    if (status != 1 or input.kinetic_timer == null or c.wl_event_source_timer_update(input.kinetic_timer, 16) < 0)
+        input.cancelKinetic();
+    return 0;
+}
+
+fn cancelKineticCallback(context: ?*anyopaque) callconv(.c) void {
+    const input: *Input = @ptrCast(@alignCast(context orelse return));
+    if (input.kinetic_lease != null and input.kinetic_timer == null) input.kineticRefuse("seat_scroll_reset", 0);
+    input.cancelKinetic();
 }
 
 const interface: c.struct_libinput_interface = .{ .open_restricted = openDevice, .close_restricted = closeDevice };
@@ -668,6 +1118,7 @@ fn dispatch(fd: c_int, mask: u32, data: ?*anyopaque) callconv(.c) c_int {
 
 fn setKeyboardGroup(context: ?*anyopaque, group: u32) callconv(.c) bool {
     const input: *Input = @ptrCast(@alignCast(context orelse return false));
+    input.cancelKinetic();
     const state = input.state orelse return false;
     if (!keyboard_group.change(c, state, group)) return false;
     input.emitModifiers();
@@ -676,13 +1127,30 @@ fn setKeyboardGroup(context: ?*anyopaque, group: u32) callconv(.c) bool {
 
 fn refreshPointerSettings(context: ?*anyopaque) callconv(.c) void {
     const input: *Input = @ptrCast(@alignCast(context orelse return));
+    input.cancelKinetic();
     c.direct_pointers_refresh(&input.pointer_settings);
     // Contacts began in the old coordinates. End them before the next motion.
     if (touch_devices.refresh(&input.touch_settings)) input.cancelTouch();
 }
 
+fn ownLayout(context: ?*anyopaque) callconv(.c) void {
+    const input: *Input = @ptrCast(@alignCast(context orelse return));
+    input.ownLayout();
+}
+
+fn keysDown(context: ?*anyopaque) callconv(.c) bool {
+    const input: *Input = @ptrCast(@alignCast(context orelse return false));
+    return input.held.any() or input.test_keys.owner != null or input.test_dispatching;
+}
+
+fn devicesChanged(context: ?*anyopaque) callconv(.c) void {
+    const input: *Input = @ptrCast(@alignCast(context orelse return));
+    _ = input.capabilities();
+}
+
 fn refreshKeyboard(context: ?*anyopaque) callconv(.c) bool {
     const input: *Input = @ptrCast(@alignCast(context orelse return false));
+    input.cancelKinetic();
     if (input.held.any() or input.test_keys.owner != null or input.test_dispatching) {
         input.seat.server.*.settings_waiting = true;
         return false;
@@ -701,6 +1169,7 @@ fn listDevices(context: ?*anyopaque, out: [*c]c.struct_desktop_input_device, cap
 // delta is fabricated. The IPC host is the private-fixture authority.
 export fn direct_input_test_warp(handle: ?*c.struct_direct_input, caller: u64, requested_x: f64, requested_y: f64) c_int {
     const input: *Input = @ptrCast(@alignCast(handle orelse return -1));
+    input.cancelKinetic();
     if (input.test_button) |lease| if (lease.owner != caller) return -3;
     if (input.test_scroll) |lease| {
         if (lease.owner != caller) return -3;
@@ -828,6 +1297,7 @@ fn holdButton(input: *Input, caller: u64, code: u32, pressed: bool) !void {
 
 export fn direct_input_test_button(handle: ?*c.struct_direct_input, caller: u64, code: u32, pressed: bool) c_int {
     const input: *Input = @ptrCast(@alignCast(handle orelse return -1));
+    input.cancelKinetic();
     holdButton(input, caller, code, pressed) catch |err| return switch (err) {
         error.InvalidButton => -2,
         error.Busy => -3,
@@ -848,6 +1318,7 @@ export fn direct_input_test_button_close(handle: ?*c.struct_direct_input, caller
 // into the paired click.
 export fn direct_input_test_click(handle: ?*c.struct_direct_input, caller: u64, code: u32) c_int {
     const input: *Input = @ptrCast(@alignCast(handle orelse return -1));
+    input.cancelKinetic();
     const seat = input.seat;
     const server: *Server = seat.server;
     if (code < 0x110 or code > 0x117) return -2;
@@ -914,6 +1385,7 @@ export fn direct_input_test_scroll_close(handle: ?*c.struct_direct_input, caller
 
 export fn direct_input_test_scroll(handle: ?*c.struct_direct_input, caller: u64, dx: f64, dy: f64, finger: bool) c_int {
     const input: *Input = @ptrCast(@alignCast(handle orelse return -1));
+    input.cancelKinetic();
     const seat = input.seat;
     const server: *Server = seat.server;
     const wire = @import("native_test_scroll_lease.zig");
@@ -959,6 +1431,7 @@ export fn direct_input_test_scroll(handle: ?*c.struct_direct_input, caller: u64,
 
 export fn direct_input_test_key(handle: ?*c.struct_direct_input, caller: u64, code: u32, pressed: bool) c_int {
     const input: *Input = @ptrCast(@alignCast(handle orelse return -1));
+    input.cancelKinetic();
     input.testKey(caller, code, pressed) catch |err| return switch (err) {
         error.InvalidKey => -2,
         error.Busy => -3,
@@ -1033,6 +1506,7 @@ fn testTyping(input: *Input, caller: u64, bytes: []const u8, text_mode: bool) !v
 
 export fn direct_input_test_typing(handle: ?*c.struct_direct_input, caller: u64, bytes: [*c]const u8, len: usize, text_mode: bool) c_int {
     const input: *Input = @ptrCast(@alignCast(handle orelse return -1));
+    input.cancelKinetic();
     if (bytes == null and len != 0) return -1;
     const value = if (len == 0) "" else bytes[0..len];
     testTyping(input, caller, value, text_mode) catch |err| return switch (err) {
@@ -1073,12 +1547,13 @@ export fn direct_input_test_held(handle: ?*c.struct_direct_input, caller: u64, k
 // old coordinates and keep the pointer on a display.
 export fn direct_input_relocated(handle: ?*c.struct_direct_input) void {
     const input: *Input = @ptrCast(@alignCast(handle orelse return));
+    input.cancelKinetic();
     const seat = input.seat;
     cancelTestButton(input, null, false);
     cancelTestScroll(input, null, false);
     input.cancelTestKeys(null, false);
     if (input.touches != 0) input.cancelTouch();
-    if (input.pointers == 0 and input.touches == 0) return;
+    if (!input.anyPointer() and input.touches == 0) return;
     input.motion.valid = false;
     var x = c.wl_fixed_to_double(seat.x);
     var y = c.wl_fixed_to_double(seat.y);
@@ -1138,13 +1613,24 @@ export fn direct_input_stop(handle: ?*c.struct_direct_input) void {
         input.seat.server.*.cancel_test_keys = null;
         input.seat.server.*.cancel_test_buttons = null;
         input.seat.server.*.cancel_test_scroll = null;
+        input.seat.server.*.cancel_kinetic_scroll = null;
         input.seat.server.*.input_devices = null;
+        input.seat.server.*.devices_changed = null;
+        input.seat.server.*.own_layout = null;
+        input.seat.server.*.keys_down = null;
     }
+    if (input.kinetic_global) |global| global.destroy();
+    input.kinetic_global = null;
+    input.cancelKinetic();
+    if (input.kinetic) |*api| api.deinit();
+    input.kinetic = null;
     cancelTestButton(input, null, false);
     cancelTestScroll(input, null, true);
     input.cancelTestKeys(null, true);
     if (input.events) |events| _ = c.wl_event_source_remove(events);
+    input.events = null;
     input.seat.start_tap = 0;
+    input.endGesture(true);
     input.keyboards = 0;
     input.pointers = 0;
     input.touches = 0;
@@ -1160,6 +1646,7 @@ export fn direct_input_stop(handle: ?*c.struct_direct_input) void {
     while (devices.next()) |device| input.release(device);
     if (input.state) |state| c.xkb_state_unref(state);
     if (input.settings.keymap != null) c.xkb_keymap_unref(@ptrCast(input.settings.keymap));
+    if (input.shared.fd >= 0) _ = c.close(input.shared.fd);
     if (input.arrow) |arrow| _ = c.pixman_image_unref(arrow);
     input.pictures.clear();
     alloc.destroy(input);
@@ -1178,6 +1665,25 @@ export fn direct_input_start(server: *Server, session: ?*c.struct_libseat) ?*c.s
         server.refresh_pointer_settings = refreshPointerSettings;
         server.refresh_keyboard = refreshKeyboard;
         server.input_devices = listDevices;
+        server.devices_changed = devicesChanged;
+        server.own_layout = ownLayout;
+        server.keys_down = keysDown;
+        @import("native_outside_keyboard.zig").install(server);
+        if (std.c.getenv("REDIWM_NATIVE_TOUCHPAD_PHYSICS")) |path| {
+            input.kinetic = Kinetic.Api.open(std.mem.span(path)) catch |err| blk: {
+                log_kinetic.warn("disabled: {t}", .{err});
+                break :blk null;
+            };
+            if (input.kinetic != null) {
+                server.cancel_kinetic_scroll = cancelKineticCallback;
+                if (@import("touchpad_momentum").advertisePhysical(session != null, server.test_fixture_card != null, true))
+                    input.kinetic_global = kinetic_capability.create(server.display) catch |err| blk: {
+                        log_kinetic.warn("client capability unavailable: {t}", .{err});
+                        break :blk null;
+                    };
+                log_kinetic.info("enabled: physical finger scroll, Start results and notification center list", .{});
+            }
+        }
         return @ptrCast(input);
     }
     direct_input_stop(@ptrCast(input));
@@ -1186,7 +1692,7 @@ export fn direct_input_start(server: *Server, session: ?*c.struct_libseat) ?*c.s
 
 export fn direct_input_cursor(handle: ?*c.struct_direct_input, head: *const c.struct_output_head, window: ?*c.struct_surface) Cursor {
     const input: *Input = @ptrCast(@alignCast(handle orelse return .{}));
-    if (input.pointers == 0) return .{};
+    if (!input.anyPointer()) return .{};
     const seat = input.seat;
     const cursor = &seat.cursor;
     if (!cursor.inside or cursor.hidden) return .{};

@@ -45,6 +45,11 @@ const Entry = struct {
         try body.string("desktop-entry");
         try body.variant("s");
         try body.string("rediwm-clock");
+        // The clock rings its own chime (`alert_service.zig`).
+        try body.alignTo(8);
+        try body.string("suppress-sound");
+        try body.variant("b");
+        try body.boolean(true);
         try body.endArray(hints);
         try body.int(i32, 0);
         _ = try conn.call(bus_name, bus_path, bus_name, "Notify", "susssasa{sv}i", &body, self, posted, timeout_ms);

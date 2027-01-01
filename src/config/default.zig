@@ -34,7 +34,7 @@ pub const source =
     \\# start_button_icon = "/absolute/path/to/logo.svg" # omitted/empty: bundled Redi logo
     \\font_size    = 13.0
     \\title_size = 13.5          # window title font size, independent of titlebar height
-    \\chrome_height = 46.0       # window titlebar height, 28–84px; scales icons and controls
+    \\# chrome_height = 46.0     # optional override, 28–84px; default 46 Buttons / 42 Border
     \\chrome_control_gap = 4.0   # gap between window controls, 0–24px
     \\radius       = 5.0          # --r-sm base
     \\chrome_round_buttons = false # true: circular window controls and pill-shaped tabs
@@ -292,6 +292,7 @@ pub const source =
     \\follow_app_colors     = false # keep GTK/Qt application colors in sync with the main theme
     \\placeholder_delay_ms  = 0     # show splash only if app hasn't appeared after N ms (0 disables)
     \\# wallpaper = ""               # empty = RediWM's; a file in ~/.local/share/rediwm/wallpapers, or a path
+    \\automatic_sounds      = false # play the sound theme's sounds for desktop events (Settings > Audio)
     \\lid_close             = "display_off" # closing the laptop lid: display_off (built-in screen off while another display is on), lock, suspend, power_off, ignore
     \\lock_on_suspend       = true  # lock before the system sleeps (menu, lid, idle or another program)
     \\
@@ -522,6 +523,7 @@ pub const source =
     \\"Alt+F4"            = "close_window"
     \\"super+g"           = "open_window_grid"
     \\"Menu"              = "open_window_grid"
+    \\"super+d"           = "show_desktop"
     \\"super+f"           = "toggle_fullscreen"
     \\"super+m"           = "toggle_maximize"
     \\# Canvas <-> last tiled mode; the workspace preset keeps this key too

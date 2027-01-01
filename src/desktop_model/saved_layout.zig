@@ -68,6 +68,17 @@ fn branch(allocator: Allocator, nodes: anytype, cursor: *usize, windows: anytype
     return node;
 }
 
+/// The columns of `strip` as `strip` below reads them.
+pub fn columnsOf(comptime Column: type, comptime Member: type, allocator: Allocator, live: anytype) ![]const Column {
+    const result = try allocator.alloc(Column, live.columns.items.len);
+    for (live.columns.items, result) |column, *out| {
+        const members = try allocator.alloc(Member, column.cells.items.len);
+        for (column.cells.items, members) |cell, *member| member.* = .{ .id = cell.member.key.id, .weight = cell.weight };
+        out.* = .{ .width = column.width, .members = members };
+    }
+    return result;
+}
+
 /// The scrolling strip of `columns`, without columns left empty. `scroll` is
 /// the `scroll_layout` file.
 pub fn strip(comptime scroll: type, allocator: Allocator, columns: anytype, view: f64, windows: anytype, matches: []const ?u64, live: anytype) !scroll.Strip {

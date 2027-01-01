@@ -1,4 +1,5 @@
-//! Paint the shared gutter as chrome, not as a sliver of wallpaper.
+//! Paint the shared gutter as chrome, not as a sliver of wallpaper, for as long
+//! as both edges beside it are straight. Beside their curves the wallpaper shows.
 //! The in-frame rim and the resize hit area still take their own input.
 const Top = @import("../Toplevel.zig");
 const sn = @import("../node.zig");
@@ -7,18 +8,33 @@ const scroll = @import("../scroll_layout.zig");
 const seam = @import("../scroll_resize_seam.zig");
 const col = @import("../color.zig");
 const projection = @import("../projection.zig");
+const chrome = @import("../chrome.zig");
 const theme = @import("ui").theme;
 
-const Line = struct {
-    box: scroll.Box,
-    base: *sn.Rect,
+pub const State = struct {
+    /// Its rects are the lines, kept for reuse.
+    tree: ?*sn.Tree = null,
 };
 
-pub const State = struct {
-    tree: ?*sn.Tree = null,
-    lines: [2]?Line = @splat(null),
-    backing_tree: ?*sn.Tree = null,
-    backing: [4]?*sn.Rect = @splat(null),
+/// Whether a tile can share an edge now. The strip learns of a change only
+/// with its next pass; the window itself knows at once.
+pub fn tradesSpace(top: *const Top) bool {
+    return top.auto_target != null and !top.minimized and !top.maximized and !top.fullscreen;
+}
+
+/// How the tiles of one workspace are cut, at the size they are placed with.
+/// A tile that shares no edge now has no straight side either.
+pub const Shapes = struct {
+    server: *@import("../Server.zig"),
+    workspace: u8,
+
+    pub fn edge(self: Shapes, key: scroll.Key, box: scroll.Box, side: seam.Side) ?seam.Span {
+        const top = scrolling.windowFor(self.server, self.workspace, key) orelse return null;
+        if (!tradesSpace(top)) return null;
+        // Only frames of ours are cut, and only by a renderer that can.
+        const cut = top.hasServerDecorations() and chrome.shapes;
+        return seam.straightEdge(box.width, box.height, if (cut) top.cornerRadiusFor(box.width, box.height) else 0, if (cut) top.shapePolygon(box.width, box.height) else null, side);
+    }
 };
 
 fn createLayer(top: *Top) !*sn.Tree {
@@ -29,25 +45,8 @@ fn createLayer(top: *Top) !*sn.Tree {
     return layer;
 }
 
-fn createRect(tree: *sn.Tree) !*sn.Rect {
-    const transparent = col.Straight.fromRgba(.{ 0, 0, 0, 0 }).premultiply();
-    return col.createRect(tree, 1, 1, transparent);
-}
-
-fn create(top: *Top, box: scroll.Box) !Line {
-    const state = &top.resize_seam_visual;
-    const tree = state.tree orelse blk: {
-        const layer = try createLayer(top);
-        state.tree = layer;
-        break :blk layer;
-    };
-    return .{ .box = box, .base = try createRect(tree) };
-}
-
 pub fn hide(top: *Top) void {
-    const state = &top.resize_seam_visual;
-    if (state.tree) |tree| tree.node.setEnabled(false);
-    if (state.backing_tree) |tree| tree.node.setEnabled(false);
+    if (top.resize_seam_visual.tree) |tree| tree.node.setEnabled(false);
 }
 
 fn blend(base: [4]f32, over: [4]f32, amount: f32) col.Premul {
@@ -60,57 +59,15 @@ fn blend(base: [4]f32, over: [4]f32, amount: f32) col.Premul {
     }).premultiply();
 }
 
-fn set(rect: *sn.Rect, box: scroll.Box, color: col.Premul) void {
-    rect.node.setPosition(box.x, box.y);
-    rect.setSize(box.width, box.height);
-    col.setRect(rect, color);
-    rect.node.setEnabled(true);
-}
-
 pub fn seamColor() col.Premul {
     const tokens = theme.global;
     const fill = tokens.window_band_fill orelse tokens.window_fg;
     return blend(tokens.window_bg, fill, if (tokens.window_band_fill != null) fill[3] else 0.17);
 }
 
-fn syncBacking(top: *Top, strip: *const scroll.Strip, key: scroll.Key, frame: scroll.Box, color: col.Premul) void {
-    const state = &top.resize_seam_visual;
-    const chrome = @import("../chrome.zig");
-    const radius = top.cornerRadius();
-    // Preserve custom outlines; this backing is for round clips only.
-    if (!chrome.shapes or radius <= 0 or strip.inner_gap > scroll.border_seam_width or
-        top.shapePolygon(frame.width, frame.height) != null)
-    {
-        if (state.backing_tree) |tree| tree.node.setEnabled(false);
-        return;
-    }
-    // Cover the antialiased edge as well as the transparent corner.
-    const depth: i32 = @as(i32, @intFromFloat(@ceil(radius))) + 1;
-    const boxes = seam.cornerBacking(strip, key, frame, depth);
-    var lit = false;
-    for (boxes, &state.backing) |maybe_box, *slot| {
-        if (maybe_box) |box| {
-            const tree = state.backing_tree orelse blk: {
-                const layer = createLayer(top) catch continue;
-                // Back each tile independently, behind its own clip and
-                // rim so focus order cannot put paint on top of either.
-                layer.node.lowerToBottom();
-                state.backing_tree = layer;
-                break :blk layer;
-            };
-            if (slot.* == null) slot.* = createRect(tree) catch continue;
-            set(slot.*.?, box, color);
-            lit = true;
-        } else if (slot.*) |rect| {
-            rect.node.setEnabled(false);
-        }
-    }
-    if (state.backing_tree) |tree| tree.node.setEnabled(lit);
-}
-
 pub fn sync(top: *Top) void {
     if (top.auto_target == null or !scrolling.isMember(top) or top.maximized or top.fullscreen or
-        !top.hasServerDecorations() or @import("../chrome.zig").controlBand() == 0)
+        !top.hasServerDecorations() or chrome.controlBand() == 0)
     {
         hide(top);
         return;
@@ -120,21 +77,29 @@ pub fn sync(top: *Top) void {
     const frame = strip.rectangle(key) orelse return hide(top);
     if (top.chrome_width != frame.width or top.chrome_height != frame.height) return hide(top);
 
-    const state = &top.resize_seam_visual;
     const color = seamColor();
-    syncBacking(top, strip, key, frame, color);
-    for ([_]bool{ true, false }, &state.lines) |along, *slot| {
-        if (seam.trailingLine(strip, key, along)) |world| {
-            var box = world;
-            box.x -= frame.x;
-            box.y -= frame.y;
-            if (slot.* == null) slot.* = create(top, box) catch continue;
-            const line = &slot.*.?;
-            line.box = box;
-            set(line.base, line.box, color);
-        } else if (slot.*) |line| {
-            line.base.node.setEnabled(false);
+    const state = &top.resize_seam_visual;
+    var rects = if (state.tree) |tree| tree.children.iterator(.forward) else null;
+    var spare = if (rects) |*all| all.next() else null;
+    for ([_]bool{ true, false }) |along| {
+        var lines = seam.trailingLines(strip, Shapes{ .server = top.server, .workspace = top.workspace_id }, key, along);
+        while (lines.next()) |box| {
+            const rect = if (spare) |node| reused: {
+                spare = rects.?.next();
+                break :reused sn.Rect.fromNode(node);
+            } else made: {
+                const tree = state.tree orelse layer: {
+                    state.tree = createLayer(top) catch return;
+                    break :layer state.tree.?;
+                };
+                break :made col.createRect(tree, 1, 1, color) catch continue;
+            };
+            rect.node.setPosition(box.x - frame.x, box.y - frame.y);
+            rect.setSize(box.width, box.height);
+            col.setRect(rect, color);
+            rect.node.setEnabled(true);
         }
     }
+    while (spare) |node| : (spare = rects.?.next()) node.setEnabled(false);
     if (state.tree) |tree| tree.node.setEnabled(true);
 }

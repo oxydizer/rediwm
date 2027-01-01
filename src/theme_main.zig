@@ -55,7 +55,7 @@ fn z(path: []const u8) ![:0]u8 {
 }
 fn validate(io: std.Io, root: []const u8, id: []const u8) !packs.Pack {
     const path = try std.fs.path.join(a, &.{ root, "theme.toml" });
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(io, path, a, .limited(1 << 20));
+    const bytes = try packs.readManifest(a, path);
     const pack = packs.parse(a, bytes, id, root) catch |err| {
         std.debug.print("{s}: {s}\n", .{ path, @errorName(err) });
         return err;
@@ -195,8 +195,9 @@ fn run(init: std.process.Init) !void {
         try std.Io.Dir.cwd().deleteTree(io, path);
         // Notify readers after deletion, including a pack shadowing a built-in ID.
         if (changed_config) |config_path| {
-            const bytes = try std.Io.Dir.cwd().readFileAlloc(io, config_path, a, .limited(1 << 20));
-            try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = config_path, .data = bytes });
+            const bytes = try @import("config").path.read(a, config_path);
+            const paths = @import("config").path;
+            try paths.replace(a, io, config_path, paths.save_suffix, bytes, bytes);
         }
         return;
     }

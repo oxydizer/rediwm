@@ -128,9 +128,7 @@ fn loadOverride(io: std.Io, root: []const u8, id: IconId, name: []const u8) void
         const part = std.Io.Dir.cwd().statFile(io, path[0..i], .{ .follow_symlinks = false }) catch return;
         if (part.kind == .sym_link) return;
     };
-    const stat = std.Io.Dir.cwd().statFile(io, path, .{ .follow_symlinks = false }) catch return;
-    if (stat.kind != .file) return;
-    const bytes = std.Io.Dir.cwd().readFileAlloc(io, path, std.heap.c_allocator, .limited(64 * 1024)) catch return;
+    const bytes = @import("platform").fs.readRegular(std.heap.c_allocator, path, 64 * 1024, false) catch return;
     if (overrides[@backingInt(id)]) |old| std.heap.c_allocator.free(old);
     overrides[@backingInt(id)] = bytes;
 }

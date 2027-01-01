@@ -9,11 +9,13 @@ const main_mod = @import("main.zig");
 const Client = main_mod.Client;
 const pointerEvent = Client.pointerEvent;
 const keyboardEvent = Client.keyboardEvent;
+const client_kinetic = @import("client_kinetic.zig");
 
 pub fn registryEvent(registry: *wl.Registry, event: wl.Registry.Event, self: *Client) void {
     switch (event) {
         .global => |global| {
             const iface = std.mem.span(global.interface);
+            self.momentum.global(self.app.environ.getPosix("REDIWM_NATIVE_TOUCHPAD_PHYSICS"), global.name, iface, global.version);
             self.cursor.bind(registry, global.name, iface, global.version);
             self.tabs.bind(registry, global.name, iface, global.version);
             self.inspection.bind(registry, global.name, iface, global.version);
@@ -39,11 +41,17 @@ pub fn registryEvent(registry: *wl.Registry, event: wl.Registry.Event, self: *Cl
                 self.decoration_manager = registry.bind(global.name, zxdg.DecorationManagerV1, 1) catch null;
             }
         },
-        .global_remove => |ev| self.outputs.remove(ev.name),
+        .global_remove => |ev| {
+            const was_enabled = self.momentum.enabled();
+            self.momentum.globalRemove(ev.name);
+            if (was_enabled and !self.momentum.enabled()) client_kinetic.interrupt(self);
+            self.outputs.remove(ev.name);
+        },
     }
 }
 
 pub fn close(self: *Client) void {
+    client_kinetic.interrupt(self);
     self.running = false;
 }
 
@@ -62,6 +70,7 @@ pub fn wmBaseEvent(_: *xdg.WmBase, event: xdg.WmBase.Event, self: *Client) void 
 pub fn recomputeScale(self: *Client) void {
     const new_scale = self.outputs.current().scale;
     if (new_scale != self.scale) {
+        client_kinetic.interrupt(self);
         self.scale = new_scale;
         self.app.scale = new_scale;
         self.app.dirty = true;
@@ -86,6 +95,7 @@ pub fn seatEvent(seat: *wl.Seat, event: wl.Seat.Event, self: *Client) void {
                 if (self.pointer) |pointer| pointer.setListener(*Client, pointerEvent, self);
             }
             if (!ev.capabilities.pointer) {
+                client_kinetic.interrupt(self);
                 self.cursor.clearPointer();
                 self.header_primary = .{};
                 self.content_primary = false;
@@ -99,6 +109,7 @@ pub fn seatEvent(seat: *wl.Seat, event: wl.Seat.Event, self: *Client) void {
                 if (self.keyboard) |k| k.setListener(*Client, keyboardEvent, self);
             }
             if (!ev.capabilities.keyboard) {
+                client_kinetic.interrupt(self);
                 if (self.keyboard) |k| k.release();
                 self.keyboard = null;
             }
@@ -133,6 +144,7 @@ pub fn titlebarHeight(self: *const Client) i32 {
 pub fn decorationEvent(_: *zxdg.ToplevelDecorationV1, event: zxdg.ToplevelDecorationV1.Event, self: *Client) void {
     switch (event) {
         .configure => |ev| {
+            client_kinetic.interrupt(self);
             self.decoration_mode = @import("ui").decoration_policy.Mode.negotiated(ev.mode);
             self.app.has_titlebar = self.titlebarHeight() > 0;
             self.app.dirty = true;
@@ -143,6 +155,7 @@ pub fn decorationEvent(_: *zxdg.ToplevelDecorationV1, event: zxdg.ToplevelDecora
 pub fn xdgToplevelEvent(_: *xdg.Toplevel, event: xdg.Toplevel.Event, self: *Client) void {
     switch (event) {
         .configure => |ev| {
+            client_kinetic.interrupt(self);
             self.maximized = false;
             self.fullscreen = false;
             for (ev.states.slice(xdg.Toplevel.State)) |state| switch (state) {

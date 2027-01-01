@@ -1,5 +1,6 @@
 //! Audio, power, input sources and network service callbacks.
 
+const std = @import("std");
 const c = @import("c_gfx");
 const native = @import("c_native");
 const ui = @import("ui");
@@ -126,6 +127,8 @@ pub fn batteryChanged(context: *anyopaque, state: @import("taskbar/battery.zig")
     @import("native_settings.zig").changed(self);
     _ = self.bar.applyBattery(state);
     const i18n = @import("i18n");
+    var warned = false;
+    defer if (state.valid) self.sounds.powerChanged(state.present, state.external_power, warned);
     switch (self.battery_warning.update(state)) {
         .none => {},
         .clear => {
@@ -139,6 +142,7 @@ pub fn batteryChanged(context: *anyopaque, state: @import("taskbar/battery.zig")
                 self.battery_warning.notified = false;
                 break :blk null;
             };
+            warned = self.battery_warning_id != null;
         },
     }
     if (self.app) |*app| watcher.Worker.signal(app.worker.wake_main);
@@ -148,6 +152,7 @@ pub fn audioChanged(context: ?*anyopaque) void {
     const self = from(context);
     @import("native_settings.zig").audioChanged(self);
     self.osd.refreshAudio(&self.audio.snapshot);
+    @import("native_sounds.zig").audioChanged(self);
     self.bar.dirty = true;
     if (self.app) |*app| watcher.Worker.signal(app.worker.wake_main);
 }
@@ -172,8 +177,19 @@ pub fn audioKey(context: ?*anyopaque, code: u32) callconv(.c) bool {
             else => return false,
         };
     };
+    // A client that inhibits shortcuts gets all but the hardware keys, and
+    // those too while Settings records a shortcut.
+    if (native.desktop_shortcuts_inhibitor(self.server)) |app| {
+        const id = std.mem.span(app);
+        if (!config.keybinds.isHardwareAction(action) or std.mem.eql(u8, id, "rediwm-settings") or std.mem.eql(u8, id, "rediwm-welcome")) return false;
+    }
     const route = config.keybinds.routes.resolve(action);
     switch (route) {
+        .undo => {
+            // The user's while they drag or have a menu open, but no app's.
+            undoLast(self) catch {};
+            return true;
+        },
         .input_source => |cycle| {
             self.updateSourceAuthorization();
             return self.sources.cycle(cycle == .next);
@@ -187,6 +203,25 @@ pub fn audioKey(context: ?*anyopaque, code: u32) callconv(.c) bool {
                 return true;
             }
             manager.cycle();
+            return true;
+        },
+        .tiling => |tiling| {
+            const native_scene = @import("native_scene");
+            const strip = switch (tiling) {
+                .consume_left => native_scene.SHORTCUT_LAYOUT_CONSUME_LEFT,
+                .consume_right => native_scene.SHORTCUT_LAYOUT_CONSUME_RIGHT,
+                .cycle_column_width => native_scene.SHORTCUT_LAYOUT_CYCLE_WIDTH,
+                else => return false,
+            };
+            @import("native_seat_windows.zig").shortcutStrip(@ptrCast(@alignCast(self.server)), strip) catch {};
+            return true;
+        },
+        .layout_snapshot => |snapshot| {
+            const saved = @import("native_saved_layout.zig");
+            (switch (snapshot) {
+                .save => |name| saved.request(self, .save, name),
+                .restore => |name| saved.request(self, .restore, name),
+            }) catch |err| @import("std").log.scoped(.config).warn("saved layout: {t}", .{err});
             return true;
         },
         .hardware => |hardware| switch (hardware) {
@@ -205,6 +240,14 @@ pub fn audioKey(context: ?*anyopaque, code: u32) callconv(.c) bool {
         },
         else => return false,
     }
+}
+
+/// Undoes the last layout change and shows what came back, or that nothing did.
+pub fn undoLast(self: *Host) !void {
+    const server: *@import("native_scene").struct_server = @ptrCast(@alignCast(self.server));
+    _ = try @import("native_seat_windows.zig").freeSeat(server);
+    const undone = @import("native_layout_undo.zig").run(server);
+    self.osd.show(.{ .kind = .undo, .undo_change = undone }, @import("platform").clock.monotonicMs());
 }
 
 pub fn mediaKey(context: ?*anyopaque, code: u32) callconv(.c) bool {

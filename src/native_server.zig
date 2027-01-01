@@ -95,12 +95,17 @@ fn exists(path: [*:0]const u8) bool {
     return c.lstat(path, &info) == 0;
 }
 
+fn initTabs(server: *Server) bool {
+    // The standalone servers have no titlebar to show them in.
+    return if (comptime @hasDecl(@import("root"), "Host")) @import("native_titlebar_tabs.zig").init(server) else true;
+}
+
 fn initProtocols(server: *Server, headless: bool) bool {
     const initial: c.struct_output_mode = .{ .width = c.WIDTH, .height = c.HEIGHT };
     return c.wl_display_init_shm(server.display) == 0 and
         (!headless or c.init_presentation(server, c.CLOCK_MONOTONIC)) and
-        c.scale_init(server) and c.color_init(server) and c.layer_init(server) and c.init_dialogs(server) and c.init_xdg_foreign(server) and
-        c.init_viewporter(server) and c.init_subcompositor(server) and c.init_pixels(server) and
+        c.scale_init(server) and c.color_init(server) and c.layer_init(server) and c.init_dialogs(server) and c.init_decorations(server) and c.init_system_bell(server) and initTabs(server) and c.init_xdg_foreign(server) and
+        c.init_viewporter(server) and c.init_subcompositor(server) and c.init_pixels(server) and c.init_hints(server) and
         c.output_layout(server, &initial, 1) and surfaces.init(server) and
         c.wl_display_add_socket(server.display, server.socket) == 0;
 }
@@ -129,6 +134,8 @@ fn serve(server: *Server, backend: ?*const Backend) void {
     c.desktop_capture_cancel(server, 0);
     c.desktop_finish(server);
     c.desktop_layout_finish(server);
+    if (comptime @hasDecl(@import("root"), "Host")) @import("native_layout_undo.zig").finish(server);
+    @import("native_chip_order.zig").finish(server);
     // Release the compositor-owned preview image while graphics is alive.
     @import("native_snap_preview.zig").snap_preview_finish(server);
     if (backend) |output| output.finish.?(server) else _ = std.c.unlink(@ptrCast(&server.path));

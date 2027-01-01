@@ -220,6 +220,22 @@ pub fn addZig(ctx: Context, session: Session, backend: @import("context.zig").Co
     const run_network_tests = b.addRunArtifact(network_tests);
     test_step.dependOn(&run_network_tests.step);
     b.step("test-network", "Test NetworkManager address and profile parsing").dependOn(&run_network_tests.step);
+    // Desktop event sounds with private themes and a stand-in player.
+    const event_sound_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/event_sounds_tests.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    }) });
+    event_sound_tests.root_module.addImport("wayland", ctx.wayland);
+    event_sound_tests.root_module.addImport("platform", ctx.platform_mod);
+    event_sound_tests.root_module.addImport("config", config_mod);
+    event_sound_tests.root_module.addImport("key_file", ctx.key_file_mod);
+    event_sound_tests.root_module.addImport("ui", ui_mod);
+    event_sound_tests.root_module.linkSystemLibrary("wayland-server", .{});
+    const run_event_sound_tests = b.addRunArtifact(event_sound_tests);
+    test_step.dependOn(&run_event_sound_tests.step);
+    b.step("test-event-sounds", "Test sound theme lookup, event policy and bounded playback").dependOn(&run_event_sound_tests.step);
     // The Transfers panel's job model, fed endpoint lines without a compositor.
     const transfers_tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("src/transfers/model.zig"),

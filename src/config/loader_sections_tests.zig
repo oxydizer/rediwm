@@ -501,6 +501,17 @@ test "external overlay wins over a referenced pack without pinning inherited tok
     const saved = try tmp.dir.readFileAlloc(io, "overlay.toml", a, .limited(4096));
     defer a.free(saved);
     try std.testing.expectEqualStrings("[theme]\nfont_size = 17\n", saved);
+
+    // A pipe there is not waited for, to read or to save.
+    const mkfifo = struct {
+        extern "c" fn mkfifo([*:0]const u8, std.c.mode_t) c_int;
+    }.mkfifo;
+    try tmp.dir.deleteFile(io, "overlay.toml");
+    try std.testing.expectEqual(@as(c_int, 0), mkfifo(try mem.dupeSentinel(u8, path, 0), 0o600));
+    var without = try loadFromBytes(a, "[theme]\nfont_size = 14\n", "test", env, io);
+    defer without.deinit();
+    try std.testing.expectEqual(@as(f32, 14), without.theme.font_size);
+    try std.testing.expectError(error.NotRegular, theme_mod.saveOverlay(a, io, path, edited, cfg.theme_config));
 }
 
 test "optional ribbon presets default off, parse and reject invalid settings" {

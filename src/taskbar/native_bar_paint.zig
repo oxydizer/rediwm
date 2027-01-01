@@ -206,7 +206,7 @@ fn paintCapture(self: *Bar, pixels: []u32, width: i32, height: i32, scale: f32) 
         for ([_]Box{ self.capture_folder_box, self.capture_dismiss_box }, [_]u64{ capture_folder_id, capture_dismiss_id }, [_]@FieldType(ui.widgets.button.Options, "icon"){ .folder, .close }) |bounds, id, icon| {
             const progress = self.completion_progress;
             const folder = id == capture_folder_id;
-            buttons.paint(&renderer, .{ .x = @floatFromInt(bounds.x), .y = @floatFromInt(bounds.y), .w = @floatFromInt(bounds.width), .h = @floatFromInt(bounds.height) }, .{ .variant = if (folder) .secondary else .chrome, .size = .sm, .icon = if (folder and progress <= 0.4) null else icon, .icon_scale = if (folder) @max(0.01, @min(0.5, (progress - 0.4) / 1.2)) else 1 }, .{ .pointer = if (self.pressed == id and self.hover == id) .press else if (self.hover == id) .hover else .idle });
+            buttons.paint(&renderer, .{ .x = @floatFromInt(bounds.x), .y = @floatFromInt(bounds.y), .w = @floatFromInt(bounds.width), .h = @floatFromInt(bounds.height) }, .{ .variant = if (folder) .secondary else .chrome, .size = .sm, .icon = if (folder and progress <= 0.4) null else icon, .icon_scale = if (folder) @max(0.01, @min(0.5, (progress - 0.4) / 1.2)) else 0.5 }, .{ .pointer = if (self.pressed == id and self.hover == id) .press else if (self.hover == id) .hover else .idle });
             if (folder and progress < 0.5) {
                 var label_storage: [32]u8 = undefined;
                 const label = @import("../capture/controls_geometry.zig").durationLabel(self.completion_seconds, &label_storage);
@@ -351,6 +351,16 @@ fn paintStatus(self: *Bar, pixels: []u32, width: i32, height: i32, scale: f32) v
         const h: f32 = @floatFromInt(p.height);
         if (self.hover == power_id or self.power_menu.open) r.fillRect(x, y, w, h, .{ .color = palette.surface_hover, .radius = 8 });
         r.drawIcon(x + (w - 22) / 2, y + (h - 22) / 2, 22, 22, .{ .id = .power, .color = palette.window_fg });
+    }
+    if (self.lip_box.width > 0) {
+        var r = ui.paint.Renderer.init(pixels, width, height, scale);
+        r.palette = ui.theme.shellPalette();
+        const hover = self.hover == Bar.show_desktop_id;
+        @import("show_desktop_lip.zig").paint(&r, .{ .x = @floatFromInt(self.lip_box.x), .y = @floatFromInt(self.lip_box.y), .w = @floatFromInt(self.lip_box.width), .h = @floatFromInt(self.lip_box.height) }, self.position.vertical(), .{
+            .hover = hover,
+            .pressed = hover and self.pressed == Bar.show_desktop_id,
+            .active = self.showing_desktop,
+        });
     }
     var tray_renderer = ui.paint.Renderer.init(pixels, width, height, scale);
     self.tray.paintIcons(&tray_renderer, self.icon_service);

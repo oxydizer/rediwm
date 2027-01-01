@@ -1,6 +1,7 @@
 //! Patch one property in one [[input_device]] record, preserving the rest of
 //! the file byte-for-byte. Both versions must validate before atomic publish.
 const std = @import("std");
+const readConfig = @import("path.zig").read;
 const Io = std.Io;
 const loader = @import("loader.zig");
 const device = @import("input_device.zig");
@@ -9,18 +10,18 @@ const setting_save = @import("setting_save.zig");
 
 pub fn save(allocator: std.mem.Allocator, io: Io, path: []const u8, id: []const u8, comptime key: []const u8, value: device.Value(key)) !void {
     if (path.len == 0) return error.NoConfigPath;
-    const original = try Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1 << 20));
+    const original = try readConfig(allocator, path);
     defer allocator.free(original);
     const result = try patch(allocator, original, id, key, value);
     defer allocator.free(result);
-    try setting_save.writeValidated(allocator, io, path, result);
+    try setting_save.writeChecked(allocator, io, path, result, original);
 }
 
 /// Write a touchscreen's `output` assignment, creating the record if needed.
 pub fn saveOutput(allocator: std.mem.Allocator, io: Io, path: []const u8, id: []const u8, output: []const u8) !void {
     if (path.len == 0) return error.NoConfigPath;
     if (!device.validOutput(output)) return error.InvalidValue;
-    const original = try Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1 << 20));
+    const original = try readConfig(allocator, path);
     defer allocator.free(original);
     var quoted: std.ArrayList(u8) = .empty;
     defer quoted.deinit(allocator);
@@ -35,7 +36,7 @@ pub fn saveOutput(allocator: std.mem.Allocator, io: Io, path: []const u8, id: []
 /// Restore automatic mapping by removing only the `output` assignment.
 pub fn unsetOutput(allocator: std.mem.Allocator, io: Io, path: []const u8, id: []const u8) !void {
     if (path.len == 0) return error.NoConfigPath;
-    const original = try Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1 << 20));
+    const original = try readConfig(allocator, path);
     defer allocator.free(original);
     const result = try rewrite(allocator, original, id, .unset_output);
     defer allocator.free(result);
@@ -45,12 +46,12 @@ pub fn unsetOutput(allocator: std.mem.Allocator, io: Io, path: []const u8, id: [
 
 pub fn reset(allocator: std.mem.Allocator, io: Io, path: []const u8, id: []const u8) !void {
     if (path.len == 0) return error.NoConfigPath;
-    const original = try Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1 << 20));
+    const original = try readConfig(allocator, path);
     defer allocator.free(original);
     const result = try resetPatch(allocator, original, id);
     defer allocator.free(result);
     if (std.mem.eql(u8, original, result)) return;
-    try setting_save.writeValidated(allocator, io, path, result);
+    try setting_save.writeChecked(allocator, io, path, result, original);
 }
 
 pub fn patch(a: std.mem.Allocator, original: []const u8, id: []const u8, comptime key: []const u8, value: device.Value(key)) ![]u8 {

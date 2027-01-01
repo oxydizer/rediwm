@@ -6,6 +6,7 @@ const builtin = @import("builtin");
 const c = @import("native_scene");
 const mapping = @import("native_texture_mapping.zig");
 const frame_clip = @import("native_frame_clip.zig");
+const backdrop = @import("native_backdrop.zig");
 const timing = @import("native_gles_timing.zig");
 const upload_probe = @import("native_upload_probe.zig");
 const retired = @import("native_gles_retired.zig");
@@ -27,12 +28,23 @@ pub const Graphics = struct {
     bind: c.PFNGLEGLIMAGETARGETTEXTURE2DOESPROC = null,
     export_fence: c.PFNEGLDUPNATIVEFENCEFDANDROIDPROC = null,
     formats: ?*c.struct_dma_formats = null,
+    card_target: c.struct_card_target = .{},
+    card_program: Program = .{},
+    row: @import("native_gles_row.zig").Row = .{},
     shaped: Program = .{},
     converted: Program = .{},
     linear: Program = .{},
     linear_color: Program = .{},
     sectors: [4]Program = @splat(.{}),
     encode: Program = .{},
+    // The texture that `drawArea` draws into, and the two a blur goes through.
+    scene: c.GLuint = 0,
+    blur: Program = .{},
+    blur_failed: bool = false,
+    blurred: [2]c.GLuint = @splat(0),
+    blur_width: c_int = 0,
+    blur_height: c_int = 0,
+    blur_linear: bool = false,
     linear_texture: c.GLuint = 0,
     linear_width: c_int = 0,
     linear_height: c_int = 0,
@@ -54,7 +66,7 @@ pub const Graphics = struct {
     tracking_reads: bool = false,
     sampled_failed: bool = false,
 
-    fn beginReads(self: *Graphics) void {
+    pub fn beginReads(self: *Graphics) void {
         self.sampled.clearRetainingCapacity();
         self.sampled_failed = false;
         self.tracking_reads = true;
@@ -102,8 +114,128 @@ pub const Graphics = struct {
         return true;
     }
 
+    // Requires a private unpublished row target, never a desktop/output
+    // framebuffer. The scene owner may publish it only on success. A late
+    // refusal clears even cards which were already composed this frame.
+    pub fn stageRow(self: *Graphics, retained: *@import("native_preview.zig").RetainedCard, server: *Server, lease: *const bool, frame: *const c.struct_native_card_row, scale: f64, ox: f64, oy: f64, output: c.GLuint) bool {
+        if (self.disabled or self.context == null or self.context != c.eglGetCurrentContext() or output == 0 or
+            self.width <= 0 or self.height <= 0 or self.width > 4096 or self.height > 4096 or
+            self.card_target.fbo == output or self.hdr_white != 0) return false;
+        c.glBindFramebuffer(c.GL_FRAMEBUFFER, output);
+        if (c.glCheckFramebufferStatus(c.GL_FRAMEBUFFER) != c.GL_FRAMEBUFFER_COMPLETE) return false;
+        const area: Box = .{ .width = self.width, .height = self.height };
+        c.glEnable(c.GL_SCISSOR_TEST);
+        c.glScissor(0, 0, self.width, self.height);
+        c.glClearColor(frame.shade[0], frame.shade[1], frame.shade[2], frame.shade[3]);
+        c.glClear(c.GL_COLOR_BUFFER_BIT);
+        var complete = false;
+        defer {
+            if (!complete) {
+                retained.deck.clear();
+                c.card_retire(&self.card_target);
+                c.glClearColor(0, 0, 0, 0);
+                c.glClear(c.GL_COLOR_BUFFER_BIT);
+            }
+            c.glClearColor(0, 0, 0, 1);
+        }
+        if (frame.used > frame.order.len or !@import("native_preview.zig").allowed(server, lease.*) or
+            !server.seat.*.active or server.graphics != @as(?*c.struct_graphics, @ptrCast(self))) return false;
+        for (frame.order[0..frame.used]) |i| {
+            if (i >= frame.cards.len or !self.drawRetained(retained, server, lease, frame.ids[i], &frame.cards[i], frame.backing, scale, ox, oy, output, area)) return false;
+        }
+        complete = c.glGetError() == c.GL_NO_ERROR;
+        return complete;
+    }
+
+    pub fn drawRetained(self: *Graphics, retained: *@import("native_preview.zig").RetainedCard, server: *Server, lease: *const bool, id: u64, card: *const c.struct_card_geometry, backing: [4]f32, scale: f64, ox: f64, oy: f64, output: c.GLuint, damage: Box) bool {
+        var projected: c.struct_card_projection = undefined;
+        if (server.graphics == @as(?*c.struct_graphics, @ptrCast(self)) and self.context != null and self.context == c.eglGetCurrentContext() and
+            scale > 0 and card.width > 0 and card.height > 0 and @as(f64, @floatFromInt(card.width)) * scale <= 4096 and @as(f64, @floatFromInt(card.height)) * scale <= 4096 and
+            c.project_card(card, scale, &projected) and retained.bind(server, lease.*, id, projected.width, projected.height)) {
+            const n = retained.deck.active;
+            var batch = CardBatch{ .graphics = self, .server = server, .lease = lease, .draws = retained.draws[0..n], .serials = retained.serials[0..n] };
+            if (batch.composite(id, card, backing, scale, ox, oy, output, damage)) return true;
+        }
+        retained.deck.clear();
+        if (self.context != null and self.context == c.eglGetCurrentContext()) c.card_retire(&self.card_target);
+        return false;
+    }
+
+    // Synchronous borrowed draws from a dedicated retained preview deck.
+    // The caller must supply complete card-local layers (never output-cropped
+    // draws), in applied stacking order, with the matching binding serials.
+    pub const CardBatch = struct {
+        graphics: *Graphics,
+        server: *Server,
+        lease: *const bool,
+        draws: []const Draw,
+        serials: []const u64,
+
+        fn valid(raw: ?*anyopaque, id: u64) callconv(.c) bool {
+            const batch: *CardBatch = @ptrCast(@alignCast(raw.?));
+            if (!@import("native_preview.zig").allowed(batch.server, batch.lease.*)) return false;
+            for (batch.draws, batch.serials) |draw, serial| {
+                const view = draw.view orelse return false;
+                if (!view.*.preview_layer or view.*.shell_clip != null or view.*.mask != null or
+                    view.*.buffer == null or frame_clip.active(draw.frame_clip)) return false;
+                var source: *c.struct_surface = view.*.preview_source orelse return false;
+                if (source.server != batch.server or source.visual.buffer == null or
+                    source.visual.image_serial != serial or source.visual.buffer.*.image == null or
+                    source.visual.buffer.*.image != view.*.buffer.*.image) return false;
+                // Packed SDR pixels: owned ones, or a client's DMA-BUF that this
+                // renderer imported, whose acquire point is over. The caller
+                // holds what was sampled until the reads are done.
+                const image = view.*.buffer.*.image;
+                const format = c.pixman_image_get_format(image);
+                if ((format != c.PIXMAN_a8r8g8b8 and format != c.PIXMAN_x8r8g8b8) or
+                    c.pixman_image_get_width(image) > 4096 or c.pixman_image_get_height(image) > 4096 or
+                    c.pixman_image_get_stride(image) != c.pixman_image_get_width(image) * 4 or
+                    c.pixman_image_get_data(image) == null) return false;
+                if (images.attachment(image)) |texture| {
+                    if (texture.upload_source != null) return false;
+                    if (texture.buffer != null) {
+                        if (texture.image == null or gpu_formats(batch.server.graphics) == null) return false;
+                        if (batch.server.sample_ready) |ready| if (!ready(image)) return false;
+                    } else if (texture.image != null or texture.wait != null or !texture.uploaded or texture.name == 0) return false;
+                }
+                var depth: usize = 0;
+                while (source.subsurface != null) : (depth += 1) {
+                    if (depth >= @import("switcher/preview_geometry.zig").max_depth) return false;
+                    source = source.parent orelse return false;
+                }
+                if (source.map_id != id or !@import("native_surface_role.zig").presentAny(source)) return false;
+            }
+            return true;
+        }
+
+        fn layer(raw: ?*anyopaque, i: c_uint, w: c_int, h: c_int) callconv(.c) bool {
+            const batch: *CardBatch = @ptrCast(@alignCast(raw.?));
+            const g = batch.graphics;
+            const width = g.width;
+            const height = g.height;
+            defer {
+                g.width = width;
+                g.height = height;
+            }
+            g.width = w;
+            g.height = h;
+            return g.paint(&batch.draws[i], true);
+        }
+
+        pub fn composite(batch: *CardBatch, id: u64, card: *const c.struct_card_geometry, backing: [4]f32, scale: f64, ox: f64, oy: f64, output: c.GLuint, damage: Box) bool {
+            const g = batch.graphics;
+            if (g.hdr_white != 0 or batch.draws.len != batch.serials.len or batch.draws.len > @import("switcher/preview_geometry.zig").max_layers) {
+                c.card_retire(&g.card_target);
+                return false;
+            }
+            if (g.card_program.id == 0 and !c.scene_program_build(&g.card_program, 0, c.SHADER_PANE, 0, false, report)) return false;
+            const layers: c.struct_card_layers = .{ .data = batch, .id = id, .count = @intCast(batch.draws.len), .valid = valid, .paint = layer, .backing = backing };
+            return c.card_composite(&g.card_target, &g.card_program, card, &layers, scale, ox, oy, output, g.width, g.height, damage.x, damage.y, damage.width, damage.height);
+        }
+    };
+
     // Draw one view into the current target.
-    fn paint(self: *Graphics, draw: *const Draw, normal_scene: bool) bool {
+    pub fn paint(self: *Graphics, draw: *const Draw, normal_scene: bool) bool {
         const view: *const c.struct_scene_view = draw.view;
         var color: [4]f32 = undefined;
         const convert = c.color_uniforms(view, &color, self.hdr_white);
@@ -114,7 +246,11 @@ pub const Graphics = struct {
             flags |= c.SHADER_LINEAR;
         }
         const shape = draw.frame_clip;
-        if (frame_clip.sector(shape)) {
+        const polar = shape.sector_height != 0;
+        if (polar and (!normal_scene or !view.preview_layer or !frame_clip.sector(shape) or
+            !(shape.sector_height > 0) or !std.math.isFinite(shape.sector_height) or
+            !std.math.isFinite(shape.sector_border))) return false;
+        if (frame_clip.sector(shape) or frame_clip.polygon(shape)) {
             const index: usize = @as(usize, @intFromBool(convert)) + 2 * @as(usize, @intFromBool(self.hdr_white != 0));
             program = &self.sectors[index];
             flags |= c.SHADER_POLY;
@@ -148,7 +284,7 @@ pub const Graphics = struct {
         // Texture storage can be shared with the retained uploader, private
         // overlay or exact-copy path. Change the filter only for a genuinely
         // resampled normal client draw, then restore the existing invariant.
-        const linear = normal_scene and corners.linear_client;
+        const linear = normal_scene and (corners.linear_client or (polar and view.item.content.filter_mode == c.REDIWM_FILTER_BILINEAR));
         if (linear) images.clientFilter(true);
         defer if (linear) images.clientFilter(false);
         c.uniform_4fv(program, program.loc.coords, 2, &corners.uv);
@@ -159,22 +295,41 @@ pub const Graphics = struct {
             c.uniform_2f(program, program.loc.size, float(shape.box.width), float(shape.box.height));
             const radii: [4]f32 = @splat(shape.radius);
             c.uniform_4fv(program, program.loc.radii, 1, &radii);
-            if (frame_clip.sector(shape)) {
+            if (frame_clip.polygon(shape)) {
+                c.uniform_1f(program, program.loc.npoly, @floatFromInt(shape.poly_count));
+                c.uniform_2fv(program, program.loc.poly, shape.poly_count + 1, &shape.poly[0][0]);
+                // The previous use of this program may have painted a sector ring.
+                c.uniform_1f(program, program.loc.border, 0);
+                c.uniform_2f(program, program.loc.sector_map, 0, 0);
+            } else if (frame_clip.sector(shape)) {
                 const payload = frame_clip.sectorUniforms(shape);
                 c.uniform_1f(program, program.loc.npoly, -1);
                 c.uniform_2fv(program, program.loc.poly, 4, &payload[0][0]);
-                // No radial source warp in this flat-coverage increment.
-                c.uniform_2f(program, program.loc.sector_map, 0, 1);
+                // Clint composes upright. The device projection has determinant
+                // +1, while source transforms belong in the four UV corners.
+                c.uniform_2f(program, program.loc.sector_map, shape.sector_height, 1);
+                const rect: [4]f32 = if (polar) view.item.content.sector_rect else @splat(0);
+                c.uniform_4fv(program, program.loc.sector_rect, 1, &rect);
+                c.uniform_1f(program, program.loc.border, shape.sector_border);
+                c.uniform_4fv(program, program.loc.bcolor, 1, &shape.sector_color);
+                if (polar) {
+                    const uv = mapping.sectorCoords(draw, inverted) orelse return false;
+                    c.uniform_4fv(program, program.loc.sector_coords, 2, &uv);
+                }
             }
         }
         c.uniform_1f(program, program.loc.alpha, view.item.content.opacity);
+        c.uniform_2f(program, program.loc.dim, view.item.content.dim_brightness, view.item.content.dim_saturation);
         c.uniform_1f(program, program.loc.@"opaque", if (c.pixman_image_get_format(image) == c.PIXMAN_x8r8g8b8) 1 else 0);
         self.recordRead(image);
         c.glDrawArrays(c.GL_TRIANGLE_STRIP, 0, 4);
         return true;
     }
 
-    fn drawArea(self: *Graphics, server: *Server, area: Box, head: ?*const Head) bool {
+    // The caller has attached `scene`.
+    fn drawArea(self: *Graphics, server: *Server, scene: c.GLuint, wanted: Box, head: ?*const Head) bool {
+        self.scene = scene;
+        const area = backdrop.expand(server, wanted, head);
         c.glViewport(0, 0, self.width, self.height);
         c.glEnable(c.GL_SCISSOR_TEST);
         c.glScissor(area.x, area.y, area.width, area.height);
@@ -197,20 +352,133 @@ pub const Graphics = struct {
                 local.target.y -= output.pixels.y;
                 local.frame_clip = frame_clip.translate(draw.frame_clip, output.pixels.x, output.pixels.y);
             }
-            if (c.draw_intersects(&local, area) and !self.paint(&local, true)) return false;
+            if (!c.draw_intersects(&local, area)) continue;
+            if (local.backdrop.sigma > 0) {
+                const origin: Box = if (head) |output| output.pixels else .{};
+                if (!self.paintBackdrop(server, &local, origin, area)) return false;
+            }
+            if (!self.paint(&local, true)) return false;
         }
         return true;
     }
 
+    // A renderer that cannot blur still draws the frame. The surface paints its
+    // own background once it sees that (`gpu_backdrops`).
+    fn paintBackdrop(self: *Graphics, server: *const Server, draw: *const Draw, origin: Box, area: Box) bool {
+        const plan = backdrop.Plan.init(server, draw, origin, .{ .width = self.width, .height = self.height }) orelse return true;
+        if (self.blur_failed) return true;
+        const blurred = self.takeBlur(plan, draw.backdrop.sigma);
+        if (!blurred) self.blur_failed = true;
+        if (!attach(self.scene)) return false;
+        c.glViewport(0, 0, self.width, self.height);
+        c.glScissor(area.x, area.y, area.width, area.height);
+        c.glEnable(c.GL_BLEND);
+        if (!blurred) return true;
+        const linear = self.hdr_white != 0;
+        const program = if (linear) &self.linear else &self.shaped;
+        if (program.id == 0 and !c.scene_program_build(program, 0, c.SHADER_SHAPED, if (linear) c.SHADER_LINEAR else 0, false, report)) return false;
+        const box = draw.target;
+        c.glUseProgram(program.id);
+        c.glBindTexture(c.GL_TEXTURE_2D, self.blurred[1]);
+        const dst = [4]f32{ float(box.x), float(box.y), float(box.width), float(box.height) };
+        const map = [4]f32{ float(box.x - plan.region.x), float(box.y - plan.region.y), 1 / float(self.blur_width), 1 / float(self.blur_height) };
+        const radii: [4]f32 = @splat(frame_clip.radius(draw.backdrop.radius, box));
+        c.uniform_2f(program, program.loc.target, float(self.width), float(self.height));
+        c.uniform_4fv(program, program.loc.dst, 1, &dst);
+        c.uniform_1f(program, program.loc.use_shape, 1);
+        c.uniform_2f(program, program.loc.origin, dst[0], dst[1]);
+        c.uniform_2f(program, program.loc.size, dst[2], dst[3]);
+        c.uniform_4fv(program, program.loc.radii, 1, &radii);
+        c.uniform_1f(program, program.loc.alpha, draw.view.*.item.content.opacity);
+        c.uniform_2f(program, program.loc.dim, draw.view.*.item.content.dim_brightness, draw.view.*.item.content.dim_saturation);
+        c.uniform_1f(program, program.loc.saturation, draw.backdrop.saturation);
+        c.uniform_4fv(program, program.loc.bmap, 1, &map);
+        c.uniform_1f(program, program.loc.mode, 3);
+        c.glDrawArrays(c.GL_TRIANGLE_STRIP, 0, 4);
+        // Every other draw of this program is a plain texture.
+        c.uniform_1f(program, program.loc.mode, 0);
+        return true;
+    }
+
+    // What `scene` holds now, blurred along rows and then along columns.
+    fn takeBlur(self: *Graphics, plan: backdrop.Plan, sigma: f32) bool {
+        const program = &self.blur;
+        if (program.id == 0 and !c.scene_program_build(program, 0, c.SHADER_BLUR, 0, false, report)) return false;
+        if (!self.resizeBlur(plan.region.width, plan.region.height)) return false;
+        const at: Box = .{ .x = plan.valid.x - plan.region.x, .y = plan.valid.y - plan.region.y };
+        c.glDisable(c.GL_BLEND);
+        c.glScissor(0, 0, plan.region.width, plan.region.height);
+        c.glUseProgram(program.id);
+        c.uniform_1f(program, program.loc.sigma, sigma);
+        // The viewport puts the whole scene around the region, so that a
+        // texel lands on its own place.
+        if (!attach(self.blurred[0])) return false;
+        c.glViewport(-plan.region.x, -plan.region.y, self.width, self.height);
+        c.glBindTexture(c.GL_TEXTURE_2D, self.scene);
+        images.sampling();
+        var limits = plan.limits(plan.valid.x, plan.valid.y, self.width, self.height, false);
+        c.uniform_2f(program, program.loc.src_scale, 1, 1);
+        c.uniform_2f(program, program.loc.step_uv, 1 / float(self.width), 0);
+        c.uniform_4fv(program, program.loc.limits, 1, &limits);
+        c.glDrawArrays(c.GL_TRIANGLE_STRIP, 0, 4);
+        if (!attach(self.blurred[1])) return false;
+        c.glViewport(0, 0, plan.region.width, plan.region.height);
+        c.glBindTexture(c.GL_TEXTURE_2D, self.blurred[0]);
+        limits = plan.limits(0, at.y, self.blur_width, self.blur_height, true);
+        c.uniform_2f(program, program.loc.src_scale, float(plan.region.width) / float(self.blur_width), float(plan.region.height) / float(self.blur_height));
+        c.uniform_2f(program, program.loc.step_uv, 0, 1 / float(self.blur_height));
+        c.uniform_4fv(program, program.loc.limits, 1, &limits);
+        c.glDrawArrays(c.GL_TRIANGLE_STRIP, 0, 4);
+        return true;
+    }
+
+    // Grows with the largest blur; its color format follows the scene's.
+    fn resizeBlur(self: *Graphics, width: c_int, height: c_int) bool {
+        const linear = self.hdr_white != 0;
+        if (self.blurred[0] == 0) c.glGenTextures(2, &self.blurred);
+        if (self.blur_linear == linear and self.blur_width >= width and self.blur_height >= height) return true;
+        const wide = @max(self.blur_width, width);
+        const high = @max(self.blur_height, height);
+        self.blur_width = 0;
+        self.blur_height = 0;
+        const half_float = 0x140b;
+        for (self.blurred) |texture| {
+            c.glBindTexture(c.GL_TEXTURE_2D, texture);
+            images.sampling();
+            c.glTexImage2D(c.GL_TEXTURE_2D, 0, if (linear) c.GL_RGBA16F_EXT else c.GL_RGBA, wide, high, 0, c.GL_RGBA, if (linear) half_float else c.GL_UNSIGNED_BYTE, null);
+        }
+        if (c.glGetError() != c.GL_NO_ERROR) return false;
+        self.blur_width = wide;
+        self.blur_height = high;
+        self.blur_linear = linear;
+        return true;
+    }
+
     fn publishFence(self: *Graphics, server: *Server, target: *const images.Image) bool {
-        if (self.sampled_failed) return false;
-        const export_fence = self.export_fence orelse return false;
-        if (target.fd < 0) return false;
-        const sync = c.eglCreateSync(self.display, c.EGL_SYNC_NATIVE_FENCE_ANDROID, null) orelse return false;
-        c.glFlush();
-        const fd = export_fence(self.display, sync);
-        _ = c.eglDestroySync(self.display, sync);
+        if (self.sampled_failed or target.fd < 0) return false;
+        const fd = self.exportFence() orelse return false;
         return c.dma_publish_sampled(server, target.fd, fd, @ptrCast(self.sampled.items.ptr), self.sampled.items.len);
+    }
+
+    /// A sync file that signals once everything drawn so far is done. It is
+    /// negative if the driver failed; whoever takes a fence checks that.
+    fn exportFence(self: *Graphics) ?c_int {
+        const export_fence = self.export_fence orelse return null;
+        const sync = c.eglCreateSync(self.display, c.EGL_SYNC_NATIVE_FENCE_ANDROID, null) orelse return null;
+        c.glFlush();
+        defer _ = c.eglDestroySync(self.display, sync);
+        return export_fence(self.display, sync);
+    }
+
+    /// Ends a pass into a private texture, complete or not. The client buffers
+    /// it sampled stay alive until the GPU has read them.
+    pub fn holdPrivateReads(self: *Graphics, server: *Server) void {
+        defer self.endReads();
+        if (self.sampled.items.len == 0 and !self.sampled_failed) return;
+        if (!self.sampled_failed) if (self.exportFence()) |fd| {
+            if (c.dma_hold_sampled(server, fd, @ptrCast(self.sampled.items.ptr), self.sampled.items.len)) return;
+        };
+        c.glFinish();
     }
 
     // Blend in the same FP16 BT.2020 space as the production pass. The
@@ -219,7 +487,7 @@ pub const Graphics = struct {
         const encode = &self.encode;
         if (encode.id == 0 and !c.scene_program_build(encode, 0, c.SHADER_ENCODE, 0, false, report)) return false;
         if (!self.resizeLinear() or !attach(self.linear_texture) or
-            !self.drawArea(server, .{ .width = self.width, .height = self.height }, head) or !attach(destination)) return false;
+            !self.drawArea(server, self.linear_texture, .{ .width = self.width, .height = self.height }, head) or !attach(destination)) return false;
         const identity = [9]f32{ 1, 0, 0, 0, 1, 0, 0, 0, 1 };
         c.glDisable(c.GL_BLEND);
         c.glUseProgram(encode.id);
@@ -274,6 +542,11 @@ export fn gles_finish(graphics: ?*c.struct_graphics) void {
         if (self.context) |context| {
             if (c.eglGetCurrentContext() == context) {
                 for ([_]*const Program{ &self.shaped, &self.converted, &self.linear, &self.linear_color, &self.encode }) |program| c.glDeleteProgram(program.id);
+                if (self.blur.id != 0) c.glDeleteProgram(self.blur.id);
+                if (self.blurred[0] != 0) c.glDeleteTextures(2, &self.blurred);
+                self.row.deinit();
+                c.card_retire(&self.card_target);
+                if (self.card_program.id != 0) c.glDeleteProgram(self.card_program.id);
                 for (&self.sectors) |*program| if (program.id != 0) c.glDeleteProgram(program.id);
                 c.glDeleteTextures(1, &self.linear_texture);
                 c.glDeleteFramebuffers(1, &self.framebuffer);
@@ -337,6 +610,33 @@ fn driverText(name: c.GLenum) []const u8 {
     return std.mem.span(text);
 }
 
+// The normal GLES context is current for this compositor thread. Use the
+// same upload/import and shader cache as paint, never a readback proxy.
+fn polarReady(raw: [*c]Server, image: ?*c.pixman_image_t) callconv(.c) bool {
+    const server: *Server = raw;
+    const self = Graphics.from(server.graphics) orelse return false;
+    if (self.disabled or image == null) return false;
+    const format = c.pixman_image_get_format(image);
+    if (format != c.PIXMAN_a8r8g8b8 and format != c.PIXMAN_x8r8g8b8) return false;
+    var hdr = false;
+    for (server.heads[0..server.head_count]) |*head| if (head.hdr_white != 0) {
+        hdr = true;
+        break;
+    };
+    for (&self.sectors, 0..) |*program, i| {
+        if (i >= 2 and !hdr) break;
+        const flags: c_uint = @as(c_uint, c.SHADER_POLY) | (if (i % 2 != 0) @as(c_uint, c.SHADER_CLIENT_COLOR) else 0) | (if (i >= 2) @as(c_uint, c.SHADER_LINEAR) else 0);
+        if (program.id == 0 and !c.scene_program_build(program, 0, c.SHADER_SHAPED, flags, false, report)) return false;
+    }
+    if (images.needsUpload(image)) {
+        _ = images.bindClient(image) orelse return false;
+        images.clientFilter(true);
+        images.clientFilter(false);
+        if (c.glGetError() != c.GL_NO_ERROR) return false;
+    }
+    return true;
+}
+
 export fn gles_start(server: *Server) ?*c.struct_graphics {
     const self = alloc.create(Graphics) catch return null;
     self.* = .{};
@@ -359,6 +659,9 @@ export fn gles_start(server: *Server) ?*c.struct_graphics {
             if (std.c.getenv("REDIWM_NATIVE_SHM_PARTIAL_PROOF") == null) self.resize_timer = timing.Timer.init();
         }
     }
+    server.polar_ready = polarReady;
+    // The headless scene has no seat, so no switcher either.
+    if (comptime @hasDecl(c, "seat_init")) server.card_row = @import("native_gles_row.zig").render;
     return handle;
 }
 
@@ -372,6 +675,11 @@ export fn gles_resize_timer_start(server: *Server) bool {
 export fn gles_resize_timer_stop(server: *Server) void {
     const self = Graphics.from(server.graphics) orelse return;
     if (self.resize_timer) |*timer| timer.stop();
+}
+
+export fn gpu_backdrops(graphics: ?*const c.struct_graphics) bool {
+    const self: *const Graphics = @ptrCast(@alignCast(graphics orelse return false));
+    return !self.disabled and !self.blur_failed;
 }
 
 export fn gpu_formats(graphics: ?*c.struct_graphics) ?*c.struct_dma_formats {
@@ -393,7 +701,7 @@ export fn gpu_render(server: *Server, image: ?*c.struct_gpu_image, index: c_uint
     defer self.endReads();
     self.beginPass(.primary);
     const ok = attach(target.name) and
-        (if (hdr_white != 0) self.hdrFrame(server, head, target.name) else self.drawArea(server, repair, head));
+        (if (hdr_white != 0) self.hdrFrame(server, head, target.name) else self.drawArea(server, target.name, repair, head));
     self.endPass();
     self.hdr_white = 0;
     if (!ok or !self.publishFence(server, target)) c.glFinish();
@@ -460,6 +768,7 @@ fn captureQuad(self: *Graphics, name: c.GLuint, box: Box, solid: bool) void {
     c.uniform_4fv(program, program.loc.coords, 2, &uv);
     c.uniform_4fv(program, program.loc.dst, 1, &dst);
     c.uniform_1f(program, program.loc.alpha, 1);
+    c.uniform_2f(program, program.loc.dim, 0, 0);
     c.uniform_1f(program, program.loc.use_shape, 0);
     c.uniform_1f(program, program.loc.@"opaque", if (solid) 1 else 0);
     c.glDrawArrays(c.GL_TRIANGLE_STRIP, 0, 4);
@@ -549,7 +858,7 @@ fn windowOverlay(server: *Server, window: *c.struct_surface, destination: ?*c.st
         if (owner == null or owner.*.root != window or view.item.content.opacity == 0) continue;
         while (owner.*.parent != null) owner = owner.*.parent;
         if (owner != window) continue;
-        if (view.item.clip != null and view.item.clip.*.sector.radii[1] != 0) {
+        if (view.item.clip != null and (view.item.clip.*.sector.radii[1] != 0 or view.item.clip.*.poly_count != 0)) {
             self.endPass();
             c.glFinish();
             return false;
@@ -642,7 +951,7 @@ export fn gles_overlay_background_area(server: *Server, window: *c.struct_surfac
             while (owner.*.parent != null) owner = owner.*.parent;
             if (owner == window) continue;
         }
-        if (view.item.clip != null and view.item.clip.*.sector.radii[1] != 0) {
+        if (view.item.clip != null and (view.item.clip.*.sector.radii[1] != 0 or view.item.clip.*.poly_count != 0)) {
             self.endPass();
             c.glFinish();
             return false;
@@ -675,11 +984,13 @@ export fn gles_frame(server: *Server) bool {
     if (self.disabled) return false;
     const output = server.output;
     if (self.resize(c.pixman_image_get_width(output), c.pixman_image_get_height(output)) and
-        self.drawArea(server, server.damage, null) and readPixels(output, server.damage, self)) return true;
+        self.drawArea(server, self.color, server.damage, null) and readPixels(output, server.damage, self)) return true;
     c.glDisable(c.GL_SCISSOR_TEST);
     server.damage = c.full_frame(server);
     c.glFinish();
     report("frame failed, using Pixman");
     self.disabled = true;
+    server.polar_ready = null;
+    server.card_row = null;
     return false;
 }

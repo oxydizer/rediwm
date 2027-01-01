@@ -5,6 +5,7 @@ const std = @import("std");
 const c = @import("native_scene");
 const isWindow = @import("native_surface_role.zig").isWindow;
 const windows = @import("native_shell_windows.zig");
+const installed = @hasDecl(@import("root"), "Host");
 const Origin = @import("native_repaint_origin.zig");
 const Raster = @import("native_shell_raster.zig").Raster;
 const previews = @import("native_preview.zig");
@@ -34,15 +35,26 @@ const Shell = struct {
     panel: View = .{},
     menu: View = .{},
     menu_tip: View = .{},
+    /// The captions and buttons of Start's cards, above their pictures.
+    start_overlay: View = .{ .passive = true },
+    start_overlay_painted: bool = false,
     switcher: View = .{},
+    switcher_hub: View = .{},
     switcher_visible: bool = false,
+    /// Cover Flow: the row in place of the panel, and the selected window's
+    /// icon and names.
+    switcher_row: View = .{},
+    switcher_label: View = .{},
+    switcher_card: previews.RetainedCard = .{},
+    row_visible: bool = false,
+    label_id: u64 = 0,
     switcher_previews: previews.Deck = .{},
     start_previews: previews.Deck = .{},
     chip_preview: View = .{},
     chip_preview_raster: ?Raster = null,
     chip_preview_visible: bool = false,
     chip_previews: previews.Deck = .{},
-    preview_requests: [previews.max_cards]previews.Request = @splat(.{}),
+    preview_requests: [128]previews.Request = @splat(.{}),
     preview_count: usize = 0,
     osd: View = .{},
     osd_visible: bool = false,
@@ -89,6 +101,7 @@ const Shell = struct {
         if (!self.addView(&self.view)) return false;
         c.rediwm_node_lower_to_bottom(nodeOf(&self.view));
         if (!self.addView(&self.panel) or !self.addView(&self.menu)) return false;
+        if (host.menu_overlay_paint != null and !self.addView(&self.start_overlay)) return false;
         if (host.menu_tip_paint != null and !self.addView(&self.menu_tip)) return false;
         if (host.chip_preview_step != null and host.chip_preview_paint != null and host.chip_preview_card != null and !self.addView(&self.chip_preview)) return false;
         if (host.osd_step != null and host.osd_paint != null and self.addView(&self.osd)) server.osd_view = &self.osd;
@@ -97,10 +110,11 @@ const Shell = struct {
         const fd = host.start.?(host.context, loop, server);
         if (fd < 0) return false;
         server.desktop_input = host;
-        if (!c.security_init(server) or !c.foreign_init(server) or !c.lock_init(server) or !c.capture_init(server)) return false;
+        if (!c.security_init(server) or !c.foreign_init(server) or !c.foreign_manager_init(server) or !c.workspace_manager_init(server) or !c.lock_init(server) or !c.capture_init(server)) return false;
         if (xwayland) {
             if ((host.xwayland_fd >= 0 or host.start_x11 != null) and !c.xwm_init(server)) return false;
         }
+        if (host.switcher_flow != null and host.switcher_label != null) server.switcher_row = presentRow;
         self.timer = c.wl_event_loop_add_timer(loop, deadline, self);
         self.wake = c.wl_event_loop_add_fd(loop, fd, c.WL_EVENT_READABLE, workerReady, self);
         return self.wake != null and self.timer != null;
@@ -114,7 +128,9 @@ const Shell = struct {
             c.foreign_sync(server);
             self.foreign_revision = server.windows_revision;
         }
-        var panel: c.struct_panel_box = .{ .repaint_probe = server.causal_origin != null };
+        // Window modes and displays are no part of that revision.
+        if (server.docks) |docks| docks.*.sync.?(server);
+        var panel: c.struct_panel_box = .{ .repaint_probe = server.causal_origin != null, .backdrops = @import("native_backdrop.zig").backdrop_supported(server) };
         var panel_delay: c_int = 0;
         const primary = server.heads[0].box;
         const bar_dirty = host.panel_step.?(host.context, primary.width, primary.height, server.windows_revision, &panel, &panel_delay);
@@ -126,14 +142,27 @@ const Shell = struct {
         var delay: c_int = 0;
         const dirty = host.step.?(host.context, server.logical.width, server.logical.height, wake, &delay);
         if (panel_delay > 0 and (delay == 0 or delay > panel_delay)) delay = panel_delay;
+        var slide_dirty = false;
+        if (self.switcher_visible and server.seat != null) {
+            if (server.switcher_tick) |tick| {
+                slide_dirty = tick(server.seat);
+                if (server.switcher_tick != null and (delay == 0 or delay > frame_delay)) delay = frame_delay;
+            }
+        }
+        const peek_dirty = server.desktop_gone != panel.desktop_gone;
+        server.desktop_gone = panel.desktop_gone;
         const chip_dirty = self.stepChipPreview(primary, &delay);
+        var controls = @import("native_band.zig").stepControls(server);
+        @import("native_inactive.zig").step(server, &controls);
+        if (controls.active and (delay == 0 or delay > frame_delay)) delay = frame_delay;
         var osd_dirty = false;
         if (self.osd.buffer != null) {
             var osd: c.struct_osd_box = .{};
             var osd_delay: c_int = 0;
-            osd_dirty = host.osd_step.?(host.context, &osd, &osd_delay);
+            var head: u32 = 0;
+            osd_dirty = host.osd_step.?(host.context, &osd, &head, &osd_delay);
             if (osd_delay > 0 and (delay == 0 or delay > osd_delay)) delay = osd_delay;
-            const area_osd = within(primary, osd.x, osd.y, osd.width, osd.height);
+            const area_osd = within(if (head < server.head_count) server.heads[head].box else primary, osd.x, osd.y, osd.width, osd.height);
             if (osd_dirty) {
                 self.osd_visible = osd.width > 0 and osd.height > 0;
                 paintView(&self.osd, area_osd, host.osd_paint.?, host.context) catch {
@@ -190,10 +219,15 @@ const Shell = struct {
             if (raster) |density| {
                 try paintPhysical(&self.menu, menu, density, host.menu_paint_physical.?, host.context);
             } else try paintView(&self.menu, menu, host.menu_paint.?, host.context);
+            if (self.start_overlay.buffer != null) self.start_overlay_painted = if (raster) |density|
+                if (paintPhysical(&self.start_overlay, menu, density, host.menu_overlay_paint.?, host.context)) true else |_| false
+            else
+                false;
             self.menu_raster = raster;
             self.menu_retired = false;
             if (self.menu_tip.buffer != null) try self.paintMenuTip(menu_head, within(menu_head.box, panel.tip_x, panel.tip_y, panel.tip_width, panel.tip_height));
         }
+        if (!panel.menu_retained) self.menu.backdrop = panel.menu_backdrop;
         const moved = self.placeMenu(&panel, menu);
         if (panel_dirty) self.panel_visible = panel.width > 0 and panel.height > 0;
         if (dirty) {
@@ -203,10 +237,12 @@ const Shell = struct {
             self.repaint_detail = panel.repaint_detail;
             if (panel_dirty or menu_dirty or chip_dirty or moved) self.repaint_detail |= Origin.detailBit(.panel);
             if (dirty) self.repaint_detail |= Origin.detailBit(.desktop);
+            if (controls.changed) self.repaint_detail |= Origin.detailBit(.band_visual);
             if (osd_dirty) self.repaint_detail |= Origin.detailBit(.osd);
             if (tooltip_dirty) self.repaint_detail |= Origin.detailBit(.tooltip);
         }
-        const changed = dirty or panel_dirty or menu_dirty or chip_dirty or moved or osd_dirty or tooltip_dirty;
+        const strip_due = if (comptime installed) @import("native_auto_layout.zig").motionDue(server) else false;
+        const changed = slide_dirty or peek_dirty or dirty or panel_dirty or menu_dirty or chip_dirty or controls.changed or moved or osd_dirty or tooltip_dirty or strip_due;
         if (panel_dirty or menu_dirty) @import("native_state_note.zig").windows(server);
         try self.paceAnimation(delay, changed);
         return changed;
@@ -411,10 +447,17 @@ const Shell = struct {
         if (!switcher_valid or self.server.locker != null) self.switcher_visible = false;
         // Never leave two preview decks bound to the same source. Retire
         // the outgoing consumer before another can borrow its buffers.
-        if (!self.switcher_visible) self.switcher_previews.clear();
+        if (!self.switcher_visible) {
+            self.switcher_previews.clear();
+            self.hideRow();
+        } else if (self.row_visible) if (self.server.switcher_refresh) |refresh| refresh(self.server.seat);
         const chip_card = self.chipPreviewCard(visible and !self.switcher_visible);
         if (chip_card == null) self.chip_previews.clear();
         self.syncStartPreviews(chip_card == null and menu_shown and visible and !self.switcher_visible and !self.menu_at.retained);
+        if (self.start_overlay.buffer != null) {
+            c.rediwm_node_set_position(nodeOf(&self.start_overlay), nodeOf(&self.menu).x, nodeOf(&self.menu).y);
+            show(nodeOf(&self.start_overlay), self.start_overlay_painted and self.start_previews.active != 0);
+        }
         if (self.menu_tip.buffer != null) show(nodeOf(&self.menu_tip), self.menu_tip_visible and nodeOf(&self.menu).enabled);
         if (chip_card) |request| self.chip_previews.sync(self.server, true, &.{request});
         // An empty panel shows nothing: it goes with its window.
@@ -426,10 +469,31 @@ const Shell = struct {
         if (self.server.locker != null) self.osd_visible = false;
         if (self.osd.buffer != null) show(nodeOf(&self.osd), self.osd_visible and self.server.locker == null);
         if (self.tooltip.buffer != null) show(nodeOf(&self.tooltip), self.tooltip_visible and self.server.locker == null and self.host.tooltip_visible.?(self.host.context));
-        if (self.switcher.buffer != null) {
+        if (self.row_visible) {
+            show(nodeOf(&self.switcher_row), true);
+            show(nodeOf(&self.switcher_label), true);
+        } else if (self.switcher.buffer != null) {
             show(nodeOf(&self.switcher), self.switcher_visible);
-            if (self.switcher_visible) self.switcher_previews.sync(self.server, switcher_valid, self.preview_requests[0..self.preview_count]);
+            if (self.switcher_visible) {
+                if (self.preview_count != 0 and self.preview_requests[0].polar != null and !self.switcher_previews.syncPolar(self.server, self.preview_requests[0..self.preview_count])) {
+                    const restored = if (self.server.switcher_fallback) |restore| restore(self.server.seat) else false;
+                    if (!restored) desktop_switcher_hide(self.server);
+                }
+                if (self.switcher_visible and (self.preview_count == 0 or self.preview_requests[0].polar == null)) self.switcher_previews.sync(self.server, switcher_valid, self.preview_requests[0..self.preview_count]);
+            }
+            if (self.switcher_hub.buffer != null) show(nodeOf(&self.switcher_hub), self.switcher_visible and self.preview_count != 0 and self.preview_requests[0].polar != null);
         }
+    }
+
+    fn hideRow(self: *Shell) void {
+        if (!self.row_visible) return;
+        self.row_visible = false;
+        self.label_id = 0;
+        for ([_]*View{ &self.switcher_row, &self.switcher_label }) |view| {
+            show(nodeOf(view), false);
+            c.replace_image(view, null);
+        }
+        if (self.server.card_row) |render| _ = render(self.server, null, null);
     }
 
     // The backing menu occupies actual logical scene coordinates, including
@@ -449,17 +513,19 @@ const Shell = struct {
         const local_x = std.math.cast(c_int, @as(i64, node.x) - head.x) orelse return self.start_previews.clear();
         const local_y = std.math.cast(c_int, @as(i64, node.y) - head.y) orelse return self.start_previews.clear();
         if (local_x < 0 or local_y < 0 or @as(i64, local_x) + width > head.width or @as(i64, local_y) + height > head.height) return self.start_previews.clear();
-        var rows: [previews.max_cards]c.struct_desktop_preview_card = undefined;
+        var rows: [previews.max_start_cards]c.struct_desktop_preview_card = undefined;
         const count = read(self.host.context, local_x, local_y, width, height, &rows, rows.len);
         if (count > rows.len) return self.start_previews.clear();
-        var requests: [previews.max_cards]previews.Request = undefined;
+        var requests: [previews.max_start_cards]previews.Request = undefined;
         var used: usize = 0;
         for (rows[0..count]) |row| {
-            if (row.id == 0 or row.x < 0 or row.y < 0 or row.width <= 0 or row.height <= 0 or
-                @as(i64, row.x) + row.width > width or @as(i64, row.y) + row.height > height) continue;
+            // The card itself may reach out of the menu; what shows may not.
+            const shown = row.shown;
+            if (row.id == 0 or row.width <= 0 or row.height <= 0 or shown.x < 0 or shown.y < 0 or shown.width <= 0 or shown.height <= 0 or
+                @as(i64, shown.x) + shown.width > width or @as(i64, shown.y) + shown.height > height) continue;
             const x = std.math.cast(i32, @as(i64, node.x) + row.x) orelse continue;
             const y = std.math.cast(i32, @as(i64, node.y) + row.y) orelse continue;
-            requests[used] = .{ .id = row.id, .box = .{ .x = x, .y = y, .width = row.width, .height = row.height } };
+            requests[used] = .{ .id = row.id, .box = .{ .x = x, .y = y, .width = row.width, .height = row.height }, .shown = .{ .x = node.x + shown.x, .y = node.y + shown.y, .width = shown.width, .height = shown.height } };
             used += 1;
         }
         self.start_previews.sync(server, true, requests[0..used]);
@@ -479,12 +545,15 @@ const Shell = struct {
             self.host.stop.?(self.host.context);
             server.desktop_input = null;
         }
+        self.hideRow();
+        server.switcher_row = null;
+        self.switcher_card.deck.deinit();
         self.switcher_previews.deinit();
         self.start_previews.deinit();
         self.chip_previews.deinit();
         server.osd_view = null;
         server.tooltip_view = null;
-        for ([_]*View{ &self.prompt, &self.switcher, &self.tooltip, &self.osd, &self.chip_preview, &self.menu_tip, &self.menu, &self.scrim, &self.panel, &self.view }) |view| {
+        for ([_]*View{ &self.prompt, &self.switcher_label, &self.switcher_row, &self.switcher_hub, &self.switcher, &self.tooltip, &self.osd, &self.chip_preview, &self.menu_tip, &self.start_overlay, &self.menu, &self.scrim, &self.panel, &self.view }) |view| {
             if (view.buffer != null) c.rediwm_node_destroy(nodeOf(view));
         }
         alloc.destroy(self);
@@ -563,6 +632,10 @@ fn paintPhysical(view: *View, box: Box, raster: Raster, paint: PhysicalPaint, co
 }
 
 const SwitcherPaint = struct {
+    fn hub(raw: ?*anyopaque, pixels: [*c]u32, w: c_int, h: c_int, scale: f32) callconv(.c) bool {
+        const args: *SwitcherPaint = @ptrCast(@alignCast(raw.?));
+        return args.host.switcher_hub.?(args.host.context, args.rows, args.count, args.box.width, pixels, w, h, scale);
+    }
     host: *const Host,
     rows: [*c]const c.struct_desktop_window,
     count: usize,
@@ -576,20 +649,109 @@ const SwitcherPaint = struct {
     }
 };
 
+const LabelPaint = struct {
+    host: *const Host,
+    row: [*c]const c.struct_desktop_window,
+    width: c_int,
+
+    fn paint(raw: ?*anyopaque, pixels: [*c]u32, w: c_int, h: c_int, scale: f32) callconv(.c) bool {
+        const args: *LabelPaint = @ptrCast(@alignCast(raw.?));
+        return args.host.switcher_label.?(args.host.context, args.row, args.width, pixels, w, h, scale);
+    }
+};
+
+/// Shows a Cover Flow row in place of the panel. Nothing changes unless the
+/// whole row and its label could be drawn.
+fn presentRow(raw: [*c]Server, frame: [*c]const c.struct_native_card_row) callconv(.c) bool {
+    const server: *Server = raw;
+    const shell = of(server) orelse return false;
+    const render = server.card_row orelse return false;
+    const row = frame.*;
+    if (!previews.allowed(server, true) or row.label == null or row.head >= server.head_count) return false;
+    for ([_]*View{ &shell.switcher, &shell.switcher_row, &shell.switcher_label }) |view| if (view.buffer == null) {
+        if (!shell.addView(view)) return false;
+        show(nodeOf(view), false);
+    };
+    // One consumer at a time may borrow a window.
+    shell.start_previews.clear();
+    shell.chip_previews.clear();
+    const image = render(server, &shell.switcher_card, frame) orelse return false;
+    if (shell.label_id != row.label.*.id) {
+        const box = row.label_area;
+        const raster = Raster.forMenu(box, c.output_pixels(&server.heads[row.head], box)) orelse Raster{ .width = box.width, .height = box.height, .scale = 1 };
+        var context: LabelPaint = .{ .host = shell.host, .row = row.label, .width = box.width };
+        paintPhysical(&shell.switcher_label, box, raster, LabelPaint.paint, &context) catch return false;
+        shell.label_id = row.label.*.id;
+    }
+    c.replace_image(&shell.switcher_row, image);
+    c.rediwm_node_set_position(nodeOf(&shell.switcher_row), row.area.x, row.area.y);
+    c.rediwm_buffer_set_source(shell.switcher_row.buffer, .{ .width = @floatFromInt(c.pixman_image_get_width(image)), .height = @floatFromInt(c.pixman_image_get_height(image)) });
+    c.rediwm_buffer_set_dest_size(shell.switcher_row.buffer, row.area.width, row.area.height);
+    shell.switcher_previews.clear();
+    shell.preview_count = 0;
+    show(nodeOf(&shell.switcher), false);
+    if (shell.switcher_hub.buffer != null) show(nodeOf(&shell.switcher_hub), false);
+    shell.switcher_visible = true;
+    shell.row_visible = true;
+    show(nodeOf(&shell.switcher_row), true);
+    show(nodeOf(&shell.switcher_label), true);
+    return true;
+}
+
+/// The label is painted again with the next row.
+export fn desktop_switcher_label_changed(server: *Server) void {
+    if (of(server)) |shell| shell.label_id = 0;
+}
+
 export fn desktop_switcher_draw(server: *Server, box: Box, rows: [*c]const c.struct_desktop_window, count: usize, total: usize, selected: usize) bool {
     const shell = of(server) orelse return false;
     if (server.locker != null or shell.host.switcher_paint == null or rows == null or count == 0 or total < count or selected >= total or box.width < 1 or box.height < 1) return false;
     if (shell.switcher.buffer == null and !shell.addView(&shell.switcher)) return false;
+    const circular = rows[0].sector != null;
+    const cards = if (circular) null else switcher_layout.sampled(box.width, total, rows[0].switcher_offset) orelse return false;
+    if (circular) {
+        if (count > shell.preview_requests.len or box.width != box.height) return false;
+        for (rows[0..count], 0..) |row, i| {
+            const s = row.sector orelse return false;
+            if (s.*.width <= 0 or s.*.height <= 0) return false;
+            shell.preview_requests[i] = .{ .id = row.id, .box = .{ .x = c.rediwm_node_coordinate(@as(i64, box.x) + s.*.x), .y = c.rediwm_node_coordinate(@as(i64, box.y) + s.*.y), .width = s.*.width, .height = s.*.height }, .polar = .{ .sector = s.*, .selected = row.active } };
+        }
+        shell.start_previews.clear();
+        shell.chip_previews.clear();
+        if (!shell.switcher_previews.syncPolar(server, shell.preview_requests[0..count])) return false;
+    } else if (cards.?.count != count) return false;
     var context: SwitcherPaint = .{ .host = shell.host, .rows = rows, .count = count, .total = total, .selected = selected, .box = box };
     paintView(&shell.switcher, box, SwitcherPaint.paint, &context) catch {
         desktop_switcher_hide(server);
         return false;
     };
+    if (circular and shell.host.switcher_hub != null) {
+        const s = rows[0].sector.*;
+        if (s.head >= server.head_count or (shell.switcher_hub.buffer == null and !shell.addView(&shell.switcher_hub))) {
+            desktop_switcher_hide(server);
+            return false;
+        }
+        const head = &server.heads[s.head];
+        const raster = (if (head.pixels.width > 0 and head.pixels.height > 0) Raster.forMenu(box, c.output_pixels(head, box)) else null) orelse Raster{ .width = box.width, .height = box.height, .scale = 1 };
+        paintPhysical(&shell.switcher_hub, box, raster, SwitcherPaint.hub, &context) catch {
+            desktop_switcher_hide(server);
+            return false;
+        };
+        c.rediwm_buffer_set_opacity(shell.switcher_hub.buffer, s.fade);
+    }
+    if (shell.switcher_hub.buffer != null) show(nodeOf(&shell.switcher_hub), circular);
+    shell.hideRow();
     shell.switcher_visible = true;
+    if (circular) {
+        shell.preview_count = count;
+        show(nodeOf(&shell.switcher), true);
+        return true;
+    }
+    if (shell.preview_count != 0 and shell.preview_requests[0].polar != null) shell.switcher_previews.clear();
     shell.preview_count = if (count <= previews.max_cards) count else 0;
     for (0..shell.preview_count) |i| {
-        shell.preview_requests[i] = .{ .id = rows[i].id, .box = .{
-            .x = c.rediwm_node_coordinate(@as(i64, box.x) + switcher_layout.margin + @as(i64, @intCast(i)) * switcher_layout.stride + 8),
+        shell.preview_requests[i] = .{ .id = rows[i].id, .linear_clip = .{ .origin = box.x, .width = box.width }, .box = .{
+            .x = c.rediwm_node_coordinate(@as(i64, box.x) + cards.?.x(i) + 8),
             .y = c.rediwm_node_coordinate(@as(i64, box.y) + switcher_layout.card_top + 8),
             .width = 208,
             .height = 140,
@@ -602,6 +764,8 @@ export fn desktop_switcher_draw(server: *Server, box: Box, rows: [*c]const c.str
 export fn desktop_switcher_hide(server: *Server) void {
     const shell = of(server) orelse return;
     shell.switcher_visible = false;
+    shell.hideRow();
+    if (shell.switcher_hub.buffer != null) show(nodeOf(&shell.switcher_hub), false);
     shell.preview_count = 0;
     shell.switcher_previews.clear();
     if (shell.switcher.buffer != null) show(nodeOf(&shell.switcher), false);
@@ -649,7 +813,10 @@ export fn desktop_changed(server: *Server) void {
 // A display shows a new frame. The primary one is the clock of every shell
 // animation; nothing wakes unless an animation waits for it.
 export fn desktop_animation_presented(server: *Server, head: c_uint) void {
+    // Each display is the clock of its own strip.
+    if (comptime installed) if (@import("native_auto_layout.zig").motionPresented(server, head)) desktop_changed(server);
     const shell = of(server) orelse return;
+    if (server.switcher_frame) |row| row(server.seat, c.ROW_SHOWN, head);
     if (head != 0) return;
     shell.frames_shown = true;
     if (!shell.frame_awaited or server.failed != 0) return;
@@ -751,6 +918,7 @@ export fn desktop_capture_picker_retire(server: *Server) void {
     shell.menu_retired = true;
     shell.start_previews.clear();
     if (shell.menu.buffer != null) show(nodeOf(&shell.menu), false);
+    if (shell.start_overlay.buffer != null) show(nodeOf(&shell.start_overlay), false);
     if (shell.menu_tip.buffer != null) show(nodeOf(&shell.menu_tip), false);
     if (shell.tooltip.buffer != null) show(nodeOf(&shell.tooltip), false);
     @import("native_repaint_origin.zig").emit(server, .shell_desktop_capture_picker_retire);

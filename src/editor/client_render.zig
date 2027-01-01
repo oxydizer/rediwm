@@ -84,6 +84,7 @@ pub fn render(self: *Client) !void {
     }
     self.surface.commit();
     self.painted_geometry = .{ .w = w, .h = self.app.h, .tbh = tbh, .strip_in_titlebar = self.app.strip_in_titlebar };
+    if (full) @import("client_kinetic.zig").notePainted(self);
     // The cursor rectangle is in surface coordinates, including the exact
     // header offset. Publish the new body geometry in this same turn.
     if (placement_changed) self.ime.sync(tbh);

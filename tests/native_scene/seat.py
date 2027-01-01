@@ -26,6 +26,17 @@ class Observer:
             if line == prefix or line.startswith(prefix + " "):
                 return line
 
+    def drain(self):
+        """What there is, without waiting for more than a moment."""
+        while b"\n" in self.pending or select.select([self.process.stdout], [], [], .1)[0]:
+            if b"\n" not in self.pending:
+                chunk = os.read(self.process.stdout.fileno(), 4096)
+                assert chunk, self.events[-9:]
+                self.pending += chunk
+                continue
+            line, self.pending = self.pending.split(b"\n", 1)
+            self.events.append(line.decode())
+
     def serial(self, prefix):
         value = int(self.expect(prefix).split()[-1])
         assert value > 0
@@ -219,7 +230,7 @@ def exercise_grabs(ipc, identity, window, root, launch, display, child, work=Non
              "resize did not preserve the fixed edges")
     if work is not None:
         from desktop import exercise_window_menu
-        exercise_window_menu(ipc, identity, window, right - 18, bottom - 14, area)
+        exercise_window_menu(ipc, identity, window, right - 18, bottom - 14)
     # The client's middle-button handler toggles maximize. Its floating
     # position and committed size must both survive the round trip.
     ipc.move_cursor(right - 2, bottom - 2)

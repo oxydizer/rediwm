@@ -79,6 +79,7 @@ pub fn buildRequest(allocator: std.mem.Allocator, command: Command) !std.ArrayLi
             }
         },
         .open_launcher => try writer.writeAll("{\"version\":1,\"command\":\"open_launcher\"}\n"),
+        .show_desktop => try writer.writeAll("{\"version\":1,\"command\":\"show_desktop\"}\n"),
         .open_start_menu => try writer.writeAll("{\"version\":1,\"command\":\"open_start_menu\"}\n"),
         .open_control_center => try writer.writeAll("{\"version\":1,\"command\":\"open_control_center\"}\n"),
         .open_power_menu => try writer.writeAll("{\"version\":1,\"command\":\"open_power_menu\"}\n"),

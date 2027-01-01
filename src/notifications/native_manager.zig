@@ -12,6 +12,7 @@ const policy = @import("policy.zig");
 const handlers = @import("dbus_handlers.zig");
 const toast = @import("toast.zig");
 const image_mod = @import("image.zig");
+const Notice = @import("../audio/sound_policy.zig").Notice;
 const log = std.log.scoped(.native_notifications);
 
 pub const Manager = struct {
@@ -36,6 +37,7 @@ pub const Manager = struct {
     context: ?*anyopaque = null,
     changed: ?*const fn (?*anyopaque) void = null,
     activation_token: ?*const fn (?*anyopaque) ?[]const u8 = null,
+    heard: ?*const fn (?*anyopaque, Notice) void = null,
     // Synchronous receipt for the one center click that queued both signals.
     last_default_activation: ?u32 = null,
 
@@ -160,6 +162,12 @@ pub const Manager = struct {
             owned_image = null;
         } else if (self.preview.id == id) self.clearPreview();
         return id;
+    }
+
+    /// Only for a notification that is on screen: not one that rules, do not
+    /// disturb, a game or the lock sent straight to the history.
+    pub fn sound(self: *Manager, id: u32, notice: Notice) void {
+        if (self.preview.id == id) if (self.heard) |callback| callback(self.context, notice);
     }
 
     fn clearPreview(self: *Manager) void {

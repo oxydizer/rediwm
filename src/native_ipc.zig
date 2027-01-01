@@ -5,12 +5,16 @@ const c = @import("native_scene");
 const p = @import("ipc/protocol.zig");
 const Host = @import("native_desktop.zig").Host;
 const settings = @import("native_settings.zig");
+const window_rules = @import("config").window_rules;
 const workspace = @import("native_workspace.zig");
 const A = std.mem.Allocator;
 const Desktop = @This();
 
 host: *Host,
 scene: *c.struct_server,
+
+/// Clint has fixed stacking views and no pannable camera.
+const viewport: p.CameraData = .{ .x = 0, .y = 0, .max_x = 0, .max_y = 0 };
 
 pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
     const host = Host.from(context);
@@ -20,6 +24,10 @@ pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
         const manager = host.audio.manager orelse return error.Unsupported;
         return .{ .ok = .{ .audio_state = try @import("ipc/audio_state.zig").makeAudioStateData(manager, a) } };
     }
+    if (request == .action and request.action == .get_camera)
+        return .{ .ok = .{ .camera = .{ .x = viewport.x, .y = viewport.y, .max_x = viewport.max_x, .max_y = viewport.max_y, .zoom_percent = viewport.zoom_percent } } };
+    if (request == .get_night_light) return .{ .ok = .{ .night_light = try @import("native_night_light.zig").query(host, a) } };
+    if (request == .get_capture_state) return .{ .ok = .{ .capture_state = try self.captureState(a) } };
     if (request == .get_config_status) {
         const state = &host.config_reload;
         return .{ .ok = .{ .config_status = .{
@@ -47,8 +55,15 @@ pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
     if (request == .get_notifications) return @import("native_notification_ipc.zig").query(host, self.scene, a);
     if (request == .get_runtime_info) return self.runtimeInfo();
     if (request == .get_layer_surfaces) return self.layerSurfaces(a);
+    if (request == .get_keyboard_layouts) return .{ .ok = .{ .keyboard_layouts = try self.keyboardLayouts(a) } };
+    if (request == .get_touchscreens) return .{ .ok = .{ .touchscreens = try settings.touchList(host, a) } };
+    if (request == .get_services) return @import("native_services.zig").query(host, a);
+    if (request == .get_wallpaper) return .{ .ok = .{ .wallpaper = try wallpaperState(host) } };
+    if (request == .get_input_sources) return .{ .ok = .{ .input_sources = try inputSources(host, a) } };
     if (request == .list_panels) return @import("native_list_panels.zig").query(host, self.scene, a);
     if (request == .hit_test) return self.hitTest(a, request.hit_test);
+    if (request == .get_window_rules) return self.windowRules(a, request.get_window_rules.id);
+    if (request == .match_window_rules) return @import("ipc/window_rule_snapshot.zig").match(ruleList(host), request.match_window_rules, a);
     if (request == .get_window_debug) return self.windowDebug(a, request.get_window_debug.id);
     if (request == .get_shell_state) {
         if (self.scene.head_count == 0) return .{ .err = "NoOutput" };
@@ -77,14 +92,45 @@ pub fn query(context: *anyopaque, a: A, request: p.Request) !p.Response {
                     .focused_window_id = focus,
                     .outputs = try self.outputs(a),
                     .workspaces = try self.workspaces(a),
-                    // Clint has fixed stacking views and no pannable camera.
-                    .camera = .{ .x = 0, .y = 0, .max_x = 0, .max_y = 0 },
+                    .camera = viewport,
                     .shell = self.shellSnapshot(),
                 },
             },
         };
     }
     return @import("ipc/desktop_queries.zig").answer(self, a, request);
+}
+
+/// How many captures run and of what, like Classic: never pixels or titles.
+/// Clint keeps no record of why one ended, so `last_failure` is always null.
+fn captureState(self: Desktop, a: A) !p.CaptureStateResult {
+    const Session = @import("native_capture_session.zig").Session;
+    var rows: std.ArrayList(p.CaptureSessionData) = .empty;
+    var it = @import("native_resource.zig").Iterator(Session, "link").init(&self.scene.captures);
+    while (it.next()) |session| {
+        const source = &session.source;
+        const head = if (source.window == 0) source.head else null;
+        try rows.append(a, .{
+            .window_id = if (source.window != 0) source.window else null,
+            .output = if (head) |found| (if (found.global != null) std.mem.sliceTo(&found.mode.name, 0) else null) else null,
+        });
+    }
+    const bar = &self.host.bar;
+    const shown = rows.items.len > 0 and self.scene.head_count > 0 and bar.visible and !bar.dirty and bar.capturing and bar.capture_box.width > 0;
+    return .{
+        // Whether apps are offered the capture protocols at all.
+        .supported = self.scene.presentation_available,
+        .active_sessions = rows.items.len,
+        .sessions = rows.items,
+        .indicator = if (shown) indicator: {
+            const head = self.scene.heads[0].box;
+            const box = bar.outputBox(bar.capture_box);
+            break :indicator .{
+                .output = headName(self.scene, 0).?,
+                .box = .{ .x = head.x + box.x, .y = head.y + box.y, .width = box.width, .height = box.height },
+            };
+        } else null,
+    };
 }
 
 fn layerSurfaces(self: Desktop, a: A) !p.Response {
@@ -136,6 +182,7 @@ fn layerSurfaces(self: Desktop, a: A) !p.Response {
 fn row(self: Desktop, s: *c.struct_surface) ?p.WindowData {
     if (!@import("native_seat_windows.zig").presentAny(s)) return null;
     const box = c.window_bounds(s);
+    const group = @import("native_tab_group.zig").of(s);
     var pid: c.pid_t = 0;
     // Xwayland's Wayland peer PID identifies the bridge, not the app.
     if (!s.xwayland) c.wl_client_get_credentials(c.wl_resource_get_client(s.base), &pid, null, null);
@@ -150,14 +197,60 @@ fn row(self: Desktop, s: *c.struct_surface) ?p.WindowData {
         .is_maximized = s.maximized,
         .workspace_id = if (self.scene.workspace_enabled) workspace.slot(s) else 1,
         .is_modal = s.modal,
+        .is_always_on_top = c.window_always_on_top(s),
         .parent_id = if (s.owner != null and s.owner.*.map_id != 0) s.owner.*.map_id else null,
         .placement = if (s.fullscreen) "fullscreen" else if (s.maximized) "maximized" else if (s.tile != 0) "manual" else if (s.automatic_box.width != 0) "automatic" else "floating",
         .floating_override = if (s.automatic_override) s.automatic_floating else null,
+        .tab_group_front = if (group) |tabs| tabs.front.map_id else null,
+        .tab_group_index = if (group) |tabs| tabs.indexOf(s) else null,
         .x = box.x,
         .y = box.y,
         .width = box.width,
         .height = box.height,
     };
+}
+
+/// Every layout of the seat's own keymap by its XKB name, like Classic's
+/// `input/layouts.zig`. None without a keyboard, whose keymap the seat keeps.
+fn keyboardLayouts(self: Desktop, a: A) !p.KeyboardLayoutsData {
+    const g = @import("c_gfx");
+    const seat = self.scene.seat orelse return .{};
+    if (seat.*.capabilities & c.WL_SEAT_CAPABILITY_KEYBOARD == 0) return .{};
+    const state = self.host.keys.xkb_state orelse return .{};
+    const map = g.xkb_state_get_keymap(state) orelse return .{};
+    const names = try a.alloc([]const u8, g.xkb_keymap_num_layouts(map));
+    for (names, 0..) |*name, i| name.* = if (g.xkb_keymap_layout_get_name(map, @intCast(i))) |found| std.mem.span(found) else "";
+    const current = g.xkb_state_serialize_layout(state, g.XKB_STATE_LAYOUT_EFFECTIVE);
+    return .{ .names = names, .current_idx = if (current < names.len) current else null };
+}
+
+/// Like Classic's `ipc/settings.zig`, from what the desktop's worker told last.
+fn wallpaperState(host: *Host) !p.WallpaperResult {
+    const prefs = if (host.preferences) |*value| value else return error.Unavailable;
+    const app = if (host.app) |*value| value else return error.Unavailable;
+    const status = &app.wallpaper_status;
+    const wanted = app.worker.wallpaper_request.load(.acquire);
+    const lost = app.worker.wallpaper_lost.load(.acquire) == wanted;
+    const loading = status.request != wanted and !lost;
+    const configured = prefs.compositor.wallpaper;
+    const current = status.request == wanted and std.mem.eql(u8, status.configured orelse "", configured) and status.configured != null;
+    const image = app.wallpaper;
+    return .{
+        .configured = configured,
+        .resolved_path = if (current) status.resolved else null,
+        .displayed_path = if (image != null) status.loaded else null,
+        .loading = loading,
+        .failed = !loading and (lost or status.failed),
+        .width = if (image) |shown| @intCast(shown.w) else null,
+        .height = if (image) |shown| @intCast(shown.h) else null,
+    };
+}
+
+/// As the taskbar's own list shows them. Null: the keyboard's group is unknown.
+fn inputSources(host: *Host, a: A) !p.InputSourcesData {
+    const sources = &host.sources;
+    const running = if (sources.client) |client| client.running() else false;
+    return @import("ipc/input_state.zig").sources(a, sources.list, sources.activeIndex(), sources.group, running);
 }
 
 /// Coordinates use the selected output's logical origin, just like Classic.
@@ -288,6 +381,7 @@ fn barWidget(id: u64) []const u8 {
         Bar.capture_dismiss_id => "capture_dismiss",
         Bar.wifi_id, Bar.wired_id, Bar.power_id, Bar.volume_id, Bar.notice_id, Bar.transfer_id, Bar.source_id => "tray",
         Bar.workspace_id => "workspace",
+        Bar.show_desktop_id => "show_desktop",
         else => "chip",
     };
 }
@@ -312,6 +406,56 @@ fn surfaceColor(surface: *const c.struct_surface, root: bool) p.WindowDebugResul
         },
         .primaries = if (!color.tagged) null else if (color.wide) "bt2020" else "srgb",
     };
+}
+
+fn ruleList(host: *Host) []const window_rules.WindowRule {
+    return if (host.preferences) |*prefs| prefs.window_rules else &.{};
+}
+
+/// Rules apply to Wayland windows here, so an X11 window has no answer rather
+/// than one that was never used. `live` is what is in effect now; what Clint
+/// does not apply (opacity, hiding from the taskbar, depth) is left out.
+fn windowRules(self: Desktop, a: A, id: u64) !p.Response {
+    const snapshot = @import("ipc/window_rule_snapshot.zig");
+    var it = @import("native_resource.zig").Surfaces.init(&self.scene.surfaces);
+    while (it.next()) |s| {
+        if (id == 0 or s.map_id != id or !@import("native_seat_windows.zig").presentAny(s)) continue;
+        if (s.top == null or s.xwayland) return error.Unsupported;
+        const resolved = window_rules.resolve(ruleList(self.host), .{
+            .app_id = if (s.app_id != null) std.mem.span(s.app_id) else "",
+            .title = if (s.title != null) std.mem.span(s.title) else "",
+            .dialog = s.owner != null,
+        });
+        const opening = try a.create(window_rules.OpenRules);
+        opening.* = .fromResolved(resolved);
+        var open = snapshot.open(opening);
+        open.depth = null;
+        var live = snapshot.live(.fromResolved(resolved), null);
+        live.opacity = null;
+        live.skip_taskbar = null;
+        live.floating = if (s.window_rules & c.DESKTOP_RULE_FLOAT != 0) true else if (s.window_rules & c.DESKTOP_RULE_TILE != 0) false else null;
+        if (live.always_on_top != null) live.always_on_top = s.window_rules & c.DESKTOP_RULE_PINNED != 0;
+        return .{ .ok = .{ .window_rules = .{
+            .window_id = id,
+            .matched_rules = try snapshot.numbers(resolved.matched_rules, a),
+            .open = open,
+            .live = live,
+            .resolved_before_app_id = s.app_id == null,
+        } } };
+    }
+    return .{ .err = try std.fmt.allocPrint(a, "UnknownWindow: {d}", .{id}) };
+}
+
+/// Not the user's own hand, so without the sound of a volume key.
+pub fn audio(context: *anyopaque, action: p.Action) !void {
+    const manager = Host.from(context).audio.manager orelse return error.Unsupported;
+    switch (action) {
+        .set_master_volume => |args| manager.setMasterVolume(args.volume),
+        .toggle_mute => manager.toggleMasterMute(),
+        .set_app_volume => |args| manager.setSinkInputVolume(args.index, args.volume),
+        .set_app_mute => |args| manager.setSinkInputMute(args.index, args.muted),
+        else => return error.Unsupported,
+    }
 }
 
 fn windowDebug(self: Desktop, a: A, id: u64) !p.Response {
@@ -348,10 +492,10 @@ fn windowDebug(self: Desktop, a: A, id: u64) !p.Response {
             .pid = row_data.pid,
             .client_box = client_box,
             .chrome_box = if (frame) |f| rect(f.box) else client_box,
-            .titlebar_height = frame_depth,
+            .titlebar_height = frame_depth + if (frame) |f| f.header else 0,
             .footer_height = frame_depth,
             .frame_border = frame_depth,
-            .frame_radius = 0,
+            .frame_radius = if (frame) |f| f.radius else 0,
             .decoration_mode = if (frame != null) "server" else "client",
             .minimized = s.minimized,
             .maximized = s.maximized,
@@ -446,7 +590,7 @@ pub fn workspaces(self: Desktop, a: A) ![]const p.WorkspaceData {
             .output = main,
             .is_visible = main != null and now.current == i,
             .is_focused = main != null and now.current == i,
-            .layout = if (split) "split" else "floating",
+            .layout = if (!split) "floating" else if (now.scrolling & bit != 0) "scrolling" else "split",
             .automatic = split,
             .window_gap = if (self.host.preferences) |*prefs| prefs.compositor.windowGap() else if (now.enabled) 8 else 0,
         };
@@ -482,12 +626,12 @@ fn settingsWindow(scene: *c.struct_server) ?*c.struct_surface {
 
 fn settingsState(scene: *c.struct_server) ?p.PanelStateData {
     const top = settingsWindow(scene) orelse return null;
-    // This base does not advertise xdg-decoration: its installed AppKit
-    // Settings always draws the CSD titlebar. The inspection socket describes
-    // the body beneath it. Use the same configured AppKit metric, not a scaled guess.
-    // Once server-side decorations are negotiated, use the actual mode here.
+    // Clint draws the titlebar outside the window's bounds unless a window rule
+    // says otherwise. Then Settings draws one inside, and the inspection socket
+    // describes the body beneath it: the configured AppKit metric, no guess.
     const geometry = @import("native_settings_panel_geometry.zig");
-    const body = geometry.bodyBox(rect(c.window_bounds(top)), @import("app_kit").window.csdTitlebarHeight()) orelse return null;
+    const titlebar = if (top.decoration_mode == c.ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE) 0 else @import("app_kit").window.csdTitlebarHeight();
+    const body = geometry.bodyBox(rect(c.window_bounds(top)), titlebar) orelse return null;
     return .{
         .state = if (top.minimized) "minimized" else "open",
         .is_settled = geometrySettled(scene, top),
@@ -918,6 +1062,7 @@ pub fn epoch(context: *anyopaque) !u64 {
 
 fn geometrySettled(scene: *const c.struct_server, s: *c.struct_surface) bool {
     if (scene.seat != null and scene.seat.*.grab.target == s) return false;
+    if (@import("native_auto_layout.zig").stripMoves(@constCast(s))) return false;
     if (s.drag_restore.pending or s.drag_restore.held or c.tree_geometry_pending(s)) return false;
     if (s.xwayland) {
         if (@hasDecl(c, "xwm_geometry_settled")) return c.xwm_geometry_settled(s);

@@ -47,6 +47,13 @@ var wait_failed = false;
 var staging_lost = false;
 var staging: [1 << 16]u8 = undefined;
 var staging_size: usize = 0;
+const SectorProbe = struct {
+    linear: usize = 0,
+    bound: usize = 0,
+    writes: usize = 0,
+    block: c.struct_shaped_uniforms = .{},
+};
+var sector_probe: ?SectorProbe = null;
 var readback: ?struct { offset: usize, bytes: usize } = null;
 var limits: c.VkPhysicalDeviceLimits = undefined;
 
@@ -144,6 +151,12 @@ fn creator(comptime name: []const u8, comptime Info: type, comptime kind: Kind) 
             }
             if (kind == .buffer) staging_size = @intCast(info.size);
             out.* = same(Handle, add(kind));
+            if (kind == .sampler) {
+                if (sector_probe) |*probe| {
+                    if (info.minFilter == c.VK_FILTER_LINEAR and info.magFilter == c.VK_FILTER_LINEAR)
+                        probe.linear = number(out.*);
+                }
+            }
             return c.VK_SUCCESS;
         }
     }.f, .{ .name = name });
@@ -435,6 +448,7 @@ export fn vkUpdateDescriptorSets(_: Handle, count: u32, writes: [*]const c.VkWri
         walk(write.*);
         if (write.pImageInfo != null) {
             known(.view, write.pImageInfo[0].imageView);
+            if (sector_probe) |*probe| probe.bound = number(write.pImageInfo[0].sampler);
             walk(write.pImageInfo[0]);
         }
         if (write.pBufferInfo != null) {
@@ -443,6 +457,12 @@ export fn vkUpdateDescriptorSets(_: Handle, count: u32, writes: [*]const c.VkWri
             walk(buffer);
             // Uniforms are complete before their set is written.
             mixBytes(buffer.offset, buffer.range);
+            if (sector_probe) |*probe| {
+                if (buffer.range == @sizeOf(c.struct_shaped_uniforms)) {
+                    probe.writes += 1;
+                    @memcpy(std.mem.asBytes(&probe.block), staging[@intCast(buffer.offset)..][0..@sizeOf(c.struct_shaped_uniforms)]);
+                }
+            }
         }
     }
 }
@@ -530,6 +550,15 @@ export fn vkCmdCopyImageToBuffer(_: Handle, image: Handle, layout: u32, buffer: 
     walk(copy.*);
     readback = .{ .offset = @intCast(copy.bufferOffset), .bytes = @as(usize, copy.imageExtent.width) * copy.imageExtent.height * 4 };
     if (readback.?.offset + readback.?.bytes > staging_size) problem("readback past {d}", staging_size);
+}
+var blur_draws: usize = 0;
+export fn vkCmdCopyImage(_: Handle, source: Handle, from: u32, destination: Handle, to: u32, count: u32, copy: *const c.VkImageCopy) void {
+    known(.image, source);
+    known(.image, destination);
+    log(.command, .{ number(source), from, number(destination), to, count });
+    walk(copy.*);
+    if (copy.srcOffset.x < 0 or copy.srcOffset.y < 0 or copy.dstOffset.x < 0 or copy.dstOffset.y < 0) problem("copy from {d}", copy.srcOffset.x);
+    blur_draws += 1;
 }
 export fn vkCmdBeginRenderPass(_: Handle, info: *const c.VkRenderPassBeginInfo, contents: u32) void {
     known(.pass, info.renderPass);
@@ -642,6 +671,7 @@ const Scene = struct {
     views: [9]c.struct_scene_view = @splat(.{}),
     draws: [9]c.struct_scene_draw = undefined,
     target: ?*c.struct_gpu_image = null,
+    blurs: bool = false,
     target_hdr: bool = false,
 
     fn importImage(self: *Scene, format: u32, target: bool) ?*c.struct_gpu_image {
@@ -705,6 +735,7 @@ const Scene = struct {
                 .source = .{ .x = @floatFromInt(below(3)), .y = 1, .width = 7.5, .height = 6, .dest_width = 5, .dest_height = 6 },
                 .target = .{ .x = @intCast(below(40)), .y = @intCast(below(20)), .width = @intCast(1 + below(20)), .height = 9 },
             };
+            if (self.blurs and chance(3)) self.draws[i].backdrop = .{ .sigma = @floatFromInt(1 + below(9)), .saturation = 1.6, .radius = 3 };
         }
         self.server.draws = .{ .data = &self.draws, .size = count * @sizeOf(c.struct_scene_draw), .alloc = @sizeOf(@TypeOf(self.draws)) };
         const width = c.pixman_image_get_width(self.server.output);
@@ -794,14 +825,14 @@ fn configure() void {
     staging_size = 0;
 }
 
-test "the Vulkan renderer drives its driver like the recording" {
-    defer objects.deinit(std.testing.allocator);
+fn replay(blurs: bool) !void {
+    defer objects.clearAndFree(std.testing.allocator);
     trace.reset();
     prng = .init(541);
     const descriptor = nextDescriptor();
     for (0..400) |session| {
         configure();
-        var scene: Scene = .{};
+        var scene: Scene = .{ .blurs = blurs };
         const server = &scene.server;
         server.output = newOutput();
         for (server.heads[0..2], 0..) |*head, i| {
@@ -821,6 +852,85 @@ test "the Vulkan renderer drives its driver like the recording" {
             return error.Leaked;
         }
     }
+}
+
+test "the Vulkan renderer drives its driver like the recording" {
+    try replay(false);
     try calls.expectComplete();
     try std.testing.expectEqual(recorded, trace.hash);
+}
+
+// The driver fails at random here too: a blur that cannot be made leaves the
+// frame without one, and leaves nothing behind.
+test "blurs release everything when the driver fails" {
+    try replay(true);
+    try std.testing.expect(blur_draws > 1000);
+}
+
+test "polar preview records full rotated crop, border and isolated filtering in Vulkan descriptors" {
+    objects = .empty;
+    defer objects.deinit(std.testing.allocator);
+    defer sector_probe = null;
+    trace.reset();
+    prng = .init(5491);
+    for ([_]bool{ true, false }) |linear| {
+        configure();
+        _ = unsetenv("REDIWM_RENDER_DRM_DEVICE");
+        trouble = 1_000_000_000;
+        physical_count = 1;
+        physicals[0] = .{
+            .version = c.VK_API_VERSION_1_1,
+            .features = if (linear) 0xffff else 0xffff & ~@as(u32, c.VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT),
+            .families = 1, .graphics = 0, .missing = 99, .render = false, .semaphores = 3,
+        };
+        sector_probe = .{};
+        var server: Server = .{};
+        server.output = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, 16, 16, null, 0).?;
+        defer _ = c.pixman_image_unref(server.output);
+        server.damage = full_frame(&server);
+        server.graphics = c.vulkan_start(&server) orelse return error.NoDevice;
+        {
+            defer c.vulkan_finish(server.graphics);
+            var buffer: c.struct_rediwm_buffer = .{ .image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 8, 8, null, 0).? };
+            defer _ = c.pixman_image_unref(buffer.image);
+            try expect(server.polar_ready.?(&server, buffer.image) == linear);
+            var view: c.struct_scene_view = .{ .buffer = &buffer, .preview_layer = true };
+            view.item.width = 16;
+            view.item.height = 16;
+            view.item.content.opacity = 0.75;
+            view.item.content.filter_mode = c.REDIWM_FILTER_BILINEAR;
+            view.item.content.transform = c.WL_OUTPUT_TRANSFORM_270;
+            view.item.content.src_box = .{ .x = 1, .y = 2, .width = 6, .height = 4 };
+            view.item.content.sector_rect = .{ 0.25, 0, 0.5, 1 };
+            var draw: c.struct_scene_draw = .{
+                .view = &view,
+                .target = .{ .x = 4, .width = 8, .height = 16 },
+                .source = .{ .x = 4, .width = 8, .height = 16, .dest_width = 8, .dest_height = 16 },
+                .frame_clip = .{
+                    .box = server.damage,
+                    .sector = .{ .center = .{ 8, 8 }, .radii = .{ 2, 7 }, .axis = .{ 0, -1 }, .half_angle = .{ 0.8, 0.6 } },
+                    .sector_height = 6, .sector_border = 2, .sector_color = .{ 0.5, 0, 0, 0.5 },
+                },
+            };
+            server.draws = .{ .data = &draw, .size = @sizeOf(c.struct_scene_draw), .alloc = @sizeOf(c.struct_scene_draw) };
+            try expect(c.vulkan_frame(&server));
+            const probe = &sector_probe.?;
+            if (linear) {
+                try expect(probe.writes == 1 and probe.linear != 0 and probe.bound == probe.linear);
+                const block = probe.block;
+                try expect(block.npoly == -1 and block.alpha == 0.75 and block.border == 2);
+                try std.testing.expectEqualDeep(draw.frame_clip.sector_color, block.bcolor);
+                try std.testing.expectEqualDeep([2]f32{ 6, 1 }, block.sector_map);
+                try std.testing.expectEqualDeep(view.item.content.sector_rect, block.sector_rect);
+                try std.testing.expectEqualDeep([8]f32{ 0.875, 0.25, 0.875, 0.75, 0.125, 0.25, 0.125, 0.75 }, @as([8]f32, @bitCast(block.sector_coords)));
+            } else try expect(probe.writes == 0 and probe.linear == 0);
+            draw.frame_clip = .{};
+            view.preview_layer = false;
+            try expect(c.vulkan_frame(&server));
+            try expect(probe.writes == @as(usize, @intFromBool(linear)) + 1);
+            try expect(probe.bound != 0 and probe.bound != probe.linear);
+            try expect(probe.block.border == 0 and probe.block.sector_map[0] == 0);
+        }
+        try expect(objects.count() == 0);
+    }
 }

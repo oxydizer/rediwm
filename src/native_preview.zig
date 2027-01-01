@@ -14,11 +14,17 @@ const View = c.struct_scene_view;
 const Node = c.struct_rediwm_node;
 const Box = c.struct_rediwm_snap;
 pub const max_cards = geometry.max_cards;
+/// As many as Classic shows at once in Start.
+pub const max_start_cards = geometry.max_start_visible;
 const max_layers = geometry.max_layers;
 
 pub const Request = struct {
     id: u64 = 0,
     box: Box = .{},
+    polar: ?struct { sector: c.struct_desktop_sector, selected: bool } = null,
+    linear_clip: ?struct { origin: i32, width: i32 } = null,
+    /// The part that shows of a card a list has scrolled partly out of view.
+    shown: ?Box = null,
 };
 
 const Layer = struct {
@@ -53,7 +59,7 @@ fn layerAt(source: *Surface, x: i64, y: i64) ?Layer {
 // (which excludes minimized/covered windows). Only real attached
 // subsurfaces are traversed. A popup, chrome, shell or input-method node is
 // never eligible merely because it is geometrically inside the window.
-fn collect(source: *Surface, x: i64, y: i64, depth: usize, layers: *[max_layers]Layer, used: *usize) void {
+fn collect(source: *Surface, x: i64, y: i64, depth: usize, layers: *[max_layers]Layer, used: *usize, complete: ?*bool) void {
     if (source.tree == null or used.* == layers.len) return;
     var nodes = wl.Iterator(Node, "link").init(&source.tree.*.children);
     while (nodes.next()) |node| {
@@ -62,13 +68,15 @@ fn collect(source: *Surface, x: i64, y: i64, depth: usize, layers: *[max_layers]
             if (layerAt(source, x + node.x, y + node.y)) |layer| {
                 layers[used.*] = layer;
                 used.* += 1;
-            }
-        } else if (depth < geometry.max_depth and node.type == c.REDIWM_NODE_TREE and node.enabled) {
+            } else if (complete) |ok| { ok.* = false; }
+        } else if (node.type == c.REDIWM_NODE_TREE and node.enabled) {
             var children = wl.Iterator(Surface, "pending_link").init(&source.children);
             while (children.next()) |child| {
                 if (child.tree == null or child.subsurface == null or child.parent != source or node != &child.tree.*.node) continue;
                 // Do not descend through an unmapped parent.
-                if (contentSize(child) != null) collect(child, x + node.x, y + node.y, depth + 1, layers, used);
+                if (depth < geometry.max_depth and contentSize(child) != null) {
+                    collect(child, x + node.x, y + node.y, depth + 1, layers, used, complete);
+                } else if (complete) |ok| { ok.* = false; }
                 break;
             }
         }
@@ -86,6 +94,13 @@ const Slot = struct {
     view: View = .{ .preview_layer = true },
     gone: c.struct_wl_listener = .{ .notify = sourceGone },
     source_serial: u64 = 0,
+    clip: c.struct_rediwm_clip = .{},
+
+    fn resetClip(self: *Slot) void {
+        if (self.view.shell_clip == null) return;
+        self.view.shell_clip = null;
+        c.rediwm_buffer_set_sector_rect(self.view.buffer, null);
+    }
 
     fn clear(self: *Slot) void {
         if (self.view.preview_source != null) {
@@ -93,6 +108,7 @@ const Slot = struct {
             c.wl_list_remove(&self.gone.link);
             self.view.preview_source = null;
         }
+        self.resetClip();
         self.source_serial = 0;
         if (self.view.mask) |mask| _ = c.pixman_image_unref(mask);
         self.view.mask = null;
@@ -103,10 +119,15 @@ const Slot = struct {
     fn sourceGone(raw: [*c]c.struct_wl_listener, _: ?*anyopaque) callconv(.c) void {
         const listener: *c.struct_wl_listener = raw;
         const self: *Slot = @fieldParentPtr("gone", listener);
+        if (comptime @hasDecl(c, "seat_init")) if (self.view.shell_clip != null) {
+            const server = self.view.preview_source.*.server;
+            if (server.*.seat != null) server.*.seat.*.switcher.circle_stale = true;
+        };
         self.clear();
     }
 
     fn bind(self: *Slot, layer: Layer, at: geometry.Placement, x: i32, y: i32) bool {
+        self.resetClip();
         const source = layer.source;
         const b = source.visual.buffer;
         const width = at.right - at.left;
@@ -153,11 +174,62 @@ pub fn allowed(server: *const Server, lease_valid: bool) bool {
     return lease_valid and server.failed == 0 and !server.capture_suspended and server.locker == null and server.guard_view == null and server.seat != null;
 }
 
+// Private disabled scene subtree. Its leaves retain applied images and
+// destruction listeners, but can never appear as flat cards on the desktop.
+pub const RetainedCard = struct {
+    deck: Deck = .{},
+    draws: [max_layers]c.struct_scene_draw = undefined,
+    serials: [max_layers]u64 = undefined,
+
+    pub fn bind(self: *RetainedCard, server: *Server, lease: bool, id: u64, width: i32, height: i32) bool {
+        if (self.prepare(server, lease, id, width, height)) return true;
+        self.deck.clear();
+        return false;
+    }
+
+    fn prepare(self: *RetainedCard, server: *Server, lease: bool, id: u64, width: i32, height: i32) bool {
+        if (!allowed(server, lease) or !server.seat.*.active or server.graphics == null) return false;
+        const root = find(server, id) orelse return false;
+        const size = contentSize(root) orelse return false;
+        var layers: [max_layers]Layer = undefined;
+        var used: usize = 0;
+        var complete = true;
+        collect(root, -@as(i64, root.visual.buffer.*.node.x), -@as(i64, root.visual.buffer.*.node.y), 0, &layers, &used, &complete);
+        if (!complete or used == max_layers) return false;
+        var next: usize = 0;
+        var base = false;
+        for (layers[0..used]) |layer| {
+            const at = geometry.placement(size, layer.box, layer.crop, .{ .width = width, .height = height }) orelse return false;
+            const item = self.deck.slot(server, next) orelse return false;
+            self.deck.active = @max(self.deck.active, next + 1);
+            if (!item.bind(layer, at, 0, 0)) return false;
+            const view = &item.view;
+            const b = view.buffer;
+            view.item.kind = c.REDIWM_ITEM_BUFFER;
+            view.item.enabled = true;
+            view.item.scale = 1;
+            c.rediwm_item_set_buffer(&view.item, b, b.*.opacity * b.*.alpha_multiplier);
+            self.draws[next] = .{
+                .view = view,
+                .source = .{ .width = @floatFromInt(view.item.width), .height = @floatFromInt(view.item.height) },
+                .target = .{ .x = at.left, .y = at.top, .width = at.right - at.left, .height = at.bottom - at.top },
+            };
+            self.serials[next] = item.source_serial;
+            if (layer.source == root) base = true;
+            next += 1;
+        }
+        if (!base) return false;
+        self.deck.releaseFrom(next);
+        self.deck.active = next;
+        return true;
+    }
+};
+
 pub const Deck = struct {
     // One disabled tree is pruned by the normal scene walker when closed.
     root: ?*c.struct_rediwm_tree = null,
     active: usize = 0,
-    slots: [max_cards * max_layers]?*Slot = @splat(null),
+    slots: [@max(max_cards, max_start_cards) * max_layers]?*Slot = @splat(null),
 
     fn slot(self: *Deck, server: *Server, index: usize) ?*Slot {
         if (self.slots[index]) |existing| return existing;
@@ -207,8 +279,68 @@ pub const Deck = struct {
 
     // Call from the existing shell ordering pass after placing the backing
     // panel. None of these leaves own a refresh timer or request a frame.
+    // Atomic from the shell's perspective. A failed import, missing base
+    // layer or unsupported filter retires every leaf before linear redraw.
+    pub fn syncPolar(self: *Deck, server: *Server, requests: []const Request) bool {
+        // The headless scene has no seat, so no switcher either.
+        if (comptime !@hasDecl(c, "seat_init")) return false;
+        if (self.bindPolar(server, requests)) {
+            server.seat.*.switcher.circle_stale = false;
+            return true;
+        }
+        self.clear();
+        return false;
+    }
+
+    fn bindPolar(self: *Deck, server: *Server, requests: []const Request) bool {
+        if (!allowed(server, true) or server.graphics == null or requests.len == 0) return false;
+        const ready = server.polar_ready orelse return false;
+        var next: usize = 0;
+        for (requests) |request| {
+            const polar = request.polar orelse return false;
+            const s = polar.sector;
+            const root = find(server, request.id) orelse return false;
+            const size = contentSize(root) orelse return false;
+            const w: f32 = @floatFromInt(size.width);
+            const h: f32 = @floatFromInt(size.height);
+            var layers: [max_layers]Layer = undefined;
+            var used: usize = 0;
+            collect(root, -@as(i64, root.visual.buffer.*.node.x), -@as(i64, root.visual.buffer.*.node.y), 0, &layers, &used, null);
+            if (used == max_layers) return false;
+            const collapsed = s.arc.radii[0] == s.arc.radii[1];
+            if (!collapsed and !c.rediwm_sector_validate(&s.arc)) return false;
+            var base = false;
+            for (layers[0..used]) |layer| {
+                const at = geometry.placement(size, layer.box, layer.crop, size) orelse continue;
+                if (layer.source == root) base = true;
+                if (!ready(server, layer.source.visual.buffer.*.image)) return false;
+                // Classic starts with a zero-width annulus. It owns neither
+                // a draw nor a hit until the opening curve grows it.
+                if (collapsed) continue;
+                if (next == self.slots.len) return false;
+                const slot_item = self.slot(server, next) orelse return false;
+                const box = request.box;
+                if (!slot_item.bind(layer, .{ .left = 0, .top = 0, .right = box.width, .bottom = box.height, .crop = at.crop }, box.x, box.y)) return false;
+                next += 1;
+                // Include newly acquired leaves in rollback on any later refusal.
+                self.active = @max(self.active, next);
+                slot_item.clip = @import("native_circle_clip.zig").resolve(s, box, polar.selected, @as(f64, w) / h);
+                slot_item.view.shell_clip = &slot_item.clip;
+                const part = [4]f32{ @as(f32, @floatFromInt(at.left)) / w, @as(f32, @floatFromInt(at.top)) / h, @as(f32, @floatFromInt(at.right - at.left)) / w, @as(f32, @floatFromInt(at.bottom - at.top)) / h };
+                c.rediwm_buffer_set_sector_rect(slot_item.view.buffer, if (at.left == 0 and at.top == 0 and at.right == size.width and at.bottom == size.height) null else &part);
+            }
+            if (!base) return false;
+        }
+        self.releaseFrom(next);
+        self.active = next;
+        if (self.root) |tree| {
+            c.rediwm_node_set_enabled(&tree.node, next != 0);
+            if (next != 0) c.rediwm_node_raise_to_top(&tree.node);
+        }
+        return true;
+    }
     pub fn sync(self: *Deck, server: *Server, lease_valid: bool, requests: []const Request) void {
-        if (!allowed(server, lease_valid) or requests.len > max_cards) return self.clear();
+        if (!allowed(server, lease_valid) or requests.len > @max(max_cards, max_start_cards)) return self.clear();
         var next: usize = 0;
         for (requests) |request| {
             const root = find(server, request.id) orelse continue;
@@ -218,11 +350,28 @@ pub const Deck = struct {
             const y = c.rediwm_node_coordinate(@as(i64, request.box.y) + @divTrunc(request.box.height - fitted.height, 2));
             var layers: [max_layers]Layer = undefined;
             var used: usize = 0;
-            collect(root, -@as(i64, root.visual.buffer.*.node.x), -@as(i64, root.visual.buffer.*.node.y), 0, &layers, &used);
+            collect(root, -@as(i64, root.visual.buffer.*.node.x), -@as(i64, root.visual.buffer.*.node.y), 0, &layers, &used, null);
             const first = next;
             var failed = false;
             for (layers[0..used]) |layer| {
-                const at = geometry.placement(size, layer.box, layer.crop, .{ .width = fitted.width, .height = fitted.height }) orelse continue;
+                var at = geometry.placement(size, layer.box, layer.crop, .{ .width = fitted.width, .height = fitted.height }) orelse continue;
+                // Fit the entire window first. Crop each layer in panel space
+                // so a partially visible neighbor never scales into the margin.
+                if (request.linear_clip) |clip| {
+                    const local = std.math.cast(i32, @as(i64, x) - clip.origin + at.left) orelse continue;
+                    const placed = @import("switcher/linear_layout.zig").clipPlacement(at.crop, local, at.top, at.right - at.left, at.bottom - at.top, clip.width) orelse continue;
+                    at.left += placed.x - local;
+                    at.right = at.left + placed.width;
+                    at.crop = placed.crop;
+                }
+                if (request.shown) |shown| {
+                    at = geometry.clipped(at, .{
+                        .x = std.math.cast(i32, @as(i64, shown.x) - x) orelse continue,
+                        .y = std.math.cast(i32, @as(i64, shown.y) - y) orelse continue,
+                        .width = shown.width,
+                        .height = shown.height,
+                    }) orelse continue;
+                }
                 const item = self.slot(server, next) orelse { failed = true; break; };
                 if (!item.bind(layer, at, x, y)) { failed = true; break; }
                 next += 1;

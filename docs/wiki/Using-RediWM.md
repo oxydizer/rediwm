@@ -10,6 +10,7 @@
 | Super+Shift+Space | next keyboard layout or input method |
 | Super+T / E / B | terminal / Files / browser |
 | Super+Q, Super+F, Super+M | close, fullscreen, maximize |
+| Super+D | show the desktop, or bring the windows back |
 | Super+Shift+arrows | tile halves and quarters |
 | Super+click, Super+G, Menu | window grid (Super+click: with Border controls, or `window_grid = true`) |
 | Super+Shift+W | switch between your last stacking and tiled modes |

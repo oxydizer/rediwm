@@ -100,8 +100,19 @@ fn frameState(toplevel: *const Toplevel) window_shape.FrameState {
     return window_shape.FrameState.fromFlags(toplevel.isMaximized(), toplevel.isFullscreen());
 }
 
+/// The theme's radius is the content's; the border round it adds its depth, so
+/// both curves have one center. Clint uses the same rule.
 pub fn cornerRadius(toplevel: *const Toplevel) f32 {
-    return frameState(toplevel).cornerRadius(chrome.frameRadius(), toplevel.chromeDensity());
+    return cornerRadiusFor(toplevel, toplevel.chrome_width, toplevel.chrome_height);
+}
+
+/// The same for a frame of another size, such as a tile it is about to take.
+pub fn cornerRadiusFor(toplevel: *const Toplevel, width: i32, height: i32) f32 {
+    const inner = frameState(toplevel).cornerRadius(chrome.frameRadius(), toplevel.chromeDensity());
+    const depth = chrome.frameBorder();
+    // Before the first layout there is no size to limit the curve.
+    if (width <= 0 or height <= 0) return if (inner > 0) inner + @as(f32, @floatFromInt(depth)) else 0;
+    return @import("ui").control_band_raster.concentricRadius(width - 2 * depth, height - 2 * depth, depth, inner);
 }
 
 /// Classic and native presenters share the frame policy and outline cache.
@@ -123,16 +134,8 @@ pub fn shapeKey(toplevel: *const Toplevel) u64 {
 /// rows they occupy. The titlebar raster, the control hit tests and the tab strip
 /// all lay out against the frame less these.
 pub fn controlInsets(toplevel: *const Toplevel) window_shape.Insets {
-    const polygon = toplevel.shapePolygon(toplevel.chrome_width, toplevel.chrome_height) orelse return .{};
-    const metrics = toplevel.chromeMetrics();
-    const bar: f64 = @floatFromInt(toplevel.titlebarHeight());
-    const band: f64 = @floatFromInt(metrics.length(34));
-    var insets = window_shape.rowInsets(polygon, @floatFromInt(toplevel.chrome_width), @max(0, (bar - band) / 2), @min(bar, (bar + band) / 2));
-    if (theme.global.chrome_control_offset_y == 0) return insets;
-    // The icon stays centered while controls may sit lower under a cut corner.
-    const control = chrome.controlRectFor(toplevel.chrome_width, .close, metrics);
-    insets.right = window_shape.rowInsets(polygon, @floatFromInt(toplevel.chrome_width), @floatFromInt(control.y), @floatFromInt(control.y + control.h)).right;
-    return insets;
+    const outline = toplevel.shapePolygon(toplevel.chrome_width, toplevel.chrome_height);
+    return @import("ui").chrome_frame.controlInsets(outline, toplevel.chrome_width, toplevel.titlebarHeight(), toplevel.chromeMetrics());
 }
 
 pub fn ownsSurface(toplevel: *const Toplevel, candidate: *wlr.Surface) bool {

@@ -14,6 +14,8 @@ source: ?*wl.EventSource = null,
 snapshot: Snapshot = .{},
 context: ?*anyopaque = null,
 changed: ?*const fn (?*anyopaque) void = null,
+/// The user is changing the output volume. The new level comes with `changed`.
+asked: ?*const fn (?*anyopaque) void = null,
 
 pub fn allowed(managed_seat: bool, private_test: bool, address: ?[]const u8, runtime: ?[]const u8) bool {
     if (managed_seat) return true;
@@ -78,10 +80,15 @@ pub fn available(self: *const Service, action: Audio.HardwareAction) bool {
 pub fn hardware(self: *Service, action: Audio.HardwareAction) bool {
     if (!self.available(action)) return false;
     const manager = self.manager orelse return false;
+    if (action != .mic_mute) self.outputAsked();
     // Serialize with server readback, not the displayed volume (which can
     // lag behind rapid key presses).
     manager.hardwareAction(action);
     return true;
+}
+
+pub fn outputAsked(self: *const Service) void {
+    if (self.asked) |asked| asked(self.context);
 }
 
 pub fn keyAction(route: @import("config").keybinds.routes.Route) ?Audio.HardwareAction {

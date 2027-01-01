@@ -8,6 +8,7 @@ const seam = @import("move_seam.zig");
 const seam_wire = @import("native_move_seam.zig");
 const wl = @import("native_resource.zig");
 const rules = @import("native_window_rules.zig");
+const layouts = @import("native_auto_layout.zig");
 const isWindow = @import("native_surface_role.zig").isWindow;
 const R = wl.Resource;
 const Client = wl.Client;
@@ -16,6 +17,37 @@ const Server = c.struct_server;
 const Box = c.struct_rediwm_snap;
 const Entry = c.struct_window_configure;
 const xwayland = @hasDecl(c, "xwm_focus");
+
+/// A window of the X window manager, which keeps its geometry: the client
+/// takes every place without an acknowledgment. Inline: without X11 it is known
+/// to be false where it is asked.
+pub inline fn isX11(s: *const Surface) bool {
+    return xwayland and s.xwindow != null and !s.x_unmanaged;
+}
+
+export fn window_x11_area(s: *Surface) Box {
+    return manualArea(s);
+}
+
+export fn window_x11_fit(s: *Surface, box: Box) Box {
+    const rim = band.snapshot(s);
+    s.pending_window.requested_depth = band.depth(rim);
+    s.pending_window.requested_header = rim.header;
+    return band.inset(s, box);
+}
+
+export fn window_x11_placed(s: *Surface) void {
+    s.window.ack.tiled_edges = if (s.maximized or s.fullscreen) 0 else if (s.tile != 0) tiledEdges(@fromBackingInt(@intCast(s.tile - 1))) else s.automatic_edges;
+    if (!s.drag_restore.pending or !floats(s)) return;
+    s.drag_restore.pending = false;
+    s.restore = .{};
+    // The pointer has moved on meanwhile.
+    dragPosition(s, restoreDragBox(s, window_bounds(s)));
+}
+
+fn floats(s: *const Surface) bool {
+    return !s.maximized and !s.fullscreen and s.tile == 0 and s.automatic_box.width == 0;
+}
 
 fn queue(s: *Surface) []Entry {
     if (s.serials.size == 0) return &.{};
@@ -26,11 +58,13 @@ fn configure(s: *Surface, box: Box, edges: u32, state: u32, tiled_edges: u32, re
     const slot = c.wl_array_add(&s.serials, @sizeOf(Entry)) orelse return c.wl_resource_post_no_memory(s.role);
     const entry: *Entry = @ptrCast(@alignCast(slot));
     s.pending_window.requested_depth = band.depth(rim);
+    s.pending_window.requested_header = rim.header;
     entry.* = .{ .rim = rim, .serial = c.wl_display_next_serial(s.server.*.display), .edges = edges, .state = state, .tiled_edges = tiled_edges, .restore_drag = restore_drag, .box = box };
     if (s.popup.resource != null) {
         s.popup.configured = box;
         c.xdg_popup_send_configure(s.popup.resource, box.x, box.y, box.width, box.height);
     } else {
+        entry.decoration = @import("native_decoration.zig").announce(s);
         var flags: [6]u32 = undefined;
         var count: usize = 0;
         if (state != 0) {
@@ -51,6 +85,8 @@ fn configure(s: *Surface, box: Box, edges: u32, state: u32, tiled_edges: u32, re
         }
         var states = c.struct_wl_array{ .size = count * @sizeOf(u32), .data = &flags };
         c.xdg_toplevel_send_configure(s.top, box.width, box.height, &states);
+        // Its mode may be new to them.
+        if (s.server.*.docks != null) c.desktop_changed(s.server);
     }
     c.xdg_surface_send_configure(s.role, entry.serial);
     s.debug_configure_serial = entry.serial;
@@ -62,6 +98,13 @@ fn activationConfigure(s: *Surface) void {
     if (req.serial != 0) return configure(s, req.box, req.edges, req.state, req.tiled_edges, req.restore_drag, req.rim);
     if (s.maximized or s.fullscreen or s.tile != 0 or s.automatic_box.width != 0) return window_configure(s);
     configure(s, .{}, 0, 0, 0, 0, .{});
+}
+/// The frame or its negotiated mode changed, not the placement: a fixed
+/// window is fitted to its area again, a floating one keeps its size.
+pub export fn window_reconfigure(s: *Surface) void {
+    if (isX11(s)) return window_configure(s);
+    if (s.maximized or s.fullscreen or s.tile != 0 or s.automatic_box.width != 0) return window_configure(s);
+    activationConfigure(s);
 }
 export fn window_focus(server: *Server, target: ?*Surface) void {
     const previous = server.focused_window;
@@ -124,6 +167,7 @@ export fn window_apply(s: *Surface, update: *c.struct_update) void {
     const previous = s.window.geometry;
     if (update.window.ack.serial == 0) {
         update.window.ack.rim = s.window.ack.rim;
+        update.window.ack.decoration = s.window.ack.decoration;
         update.window.ack.state = s.window.ack.state;
         update.window.ack.tiled_edges = s.window.ack.tiled_edges;
     }
@@ -183,7 +227,13 @@ export fn window_apply(s: *Surface, update: *c.struct_update) void {
     c.rediwm_node_set_position(&s.tree.*.node, c.rediwm_node_coordinate(x), c.rediwm_node_coordinate(y));
 }
 export fn window_resize(s: *Surface, box: Box, edges: u32, active: bool) void {
+    if (isX11(s)) return c.xwm_resize(s, box, edges);
     configure(s, box, edges, if (active) c.XDG_TOPLEVEL_STATE_RESIZING else 0, 0, 0, .{});
+}
+fn destroy(_: Client, r: R) callconv(.c) void {
+    if (surface(r).decoration) |decoration|
+        return c.wl_resource_post_error(decoration, c.ZXDG_TOPLEVEL_DECORATION_V1_ERROR_ORPHANED, "destroy the decoration first");
+    c.wl_resource_destroy(r);
 }
 fn minimum(_: Client, r: R, w: i32, h: i32) callconv(.c) void {
     if (w < 0 or h < 0) return c.wl_resource_post_error(r, c.XDG_TOPLEVEL_ERROR_INVALID_SIZE, "negative minimum size");
@@ -223,8 +273,28 @@ fn closeEligible(s: *const Surface) bool {
 export fn window_close(target: ?*Surface) void {
     const s = target orelse return;
     if (!closeEligible(s)) return;
+    if (s.tab_group != null and s.server.*.tab_host.*.close.?(s)) return;
+    window_send_close(s);
+}
+
+/// Asks this window alone, also in a tab group.
+pub export fn window_send_close(s: *Surface) void {
+    if (!closeEligible(s)) return;
     if (s.top != null) c.xdg_toplevel_send_close(s.top);
     if (xwayland and s.xwindow != null) c.xwm_close(s);
+}
+
+/// Classic's `forceClose`: past the client's close handler, for an application
+/// that does not answer. Only the window's own client is ended.
+export fn window_force_close(target: ?*Surface) void {
+    const s = target orelse return;
+    if (!closeEligible(s)) return;
+    if (xwayland and s.xwindow != null) return c.xwm_force_close(s);
+    const client = c.wl_resource_get_client(s.top);
+    var pid: c.pid_t = 0;
+    c.wl_client_get_credentials(client, &pid, null, null);
+    if (pid > 1 and pid != std.c.getpid()) std.posix.kill(pid, std.posix.SIG.KILL) catch {};
+    c.wl_client_destroy(client);
 }
 
 // Match Classic close_window: an explicit mapping receives the polite
@@ -334,7 +404,7 @@ fn ipcTarget(server: *Server, id: u64) !*Surface {
 }
 
 fn ipcMutable(s: *Surface) !void {
-    if (s.xwayland or s.top == null or s.fullscreen or s.maximized or s.tile != 0) return error.Unsupported;
+    if (!isWindow(s) or s.fullscreen or s.maximized or s.tile != 0 or (isX11(s) and s.automatic_box.width != 0)) return error.Unsupported;
     const server: *Server = s.server;
     if (server.seat != null and (server.seat.*.grab.target == s or server.seat.*.grab.peer == s)) return error.Busy;
     if (s.drag_restore.pending or s.drag_restore.held or c.tree_geometry_pending(s)) return error.Busy;
@@ -367,6 +437,7 @@ fn ipcPosition(s: *Surface, x: i32, y: i32) void {
         s.restore.y = y;
     }
     c.rediwm_node_set_position(&s.tree.*.node, c.rediwm_node_coordinate(@as(i64, x) - s.window.geometry.x), c.rediwm_node_coordinate(@as(i64, y) - s.window.geometry.y));
+    if (isX11(s)) c.xwm_move(s, x, y);
 }
 
 fn ipcOffset(box: Box, source: Box, target: Box) Box {
@@ -394,6 +465,7 @@ fn ipcLeaveAutomatic(s: *Surface) bool {
     s.automatic_box = .{};
     s.automatic_edges = 0;
     s.automatic_output = 0;
+    s.strip_return = .{};
     return automatic;
 }
 
@@ -467,7 +539,7 @@ pub fn ipcResize(server: *Server, id: u64, width: i32, height: i32) !void {
     box.height = std.math.clamp(height, std.math.clamp(limits.min_height, 1, max_h), max_h);
     const before = s.serials.size;
     window_resize(s, box, 0, false);
-    if (s.serials.size == before) return error.OutOfMemory;
+    if (!isX11(s) and s.serials.size == before) return error.OutOfMemory;
     _ = ipcLeaveAutomatic(s);
     // Applied bounds remain unchanged until the actual client commit.
 }
@@ -552,6 +624,8 @@ export fn window_minimize(target: *Surface) void {
     if (s.drag_restore.held) window_drag_restore_end(s, true);
     c.popup_close_children(s);
     s.minimized = true;
+    s.strip_return = .{};
+    layouts.cancelWindowSlide(s);
     c.window_refresh(s.server);
     @import("native_repaint_origin.zig").emit(s.server, .window_window_minimize);
 }
@@ -649,13 +723,14 @@ fn halfGeometry(s: *Surface) ?c.struct_half_placement {
     const base = snap.tileRect(Box, area, tile, gap);
     if (!validRestoreSize(base)) return null;
     const old = s.manual_half;
-    const rim_depth = band.depth(band.snapshot(s));
+    const rim = band.snapshot(s);
     return .{
         .area = area,
         .base = base,
         .box = if (old.output_id == output and old.tile == s.tile and old.workspace == s.workspace_id and old.gap == gap and std.meta.eql(old.area, area)) old.box else base,
         .gap = gap,
-        .rim_depth = rim_depth,
+        .rim_depth = band.depth(rim),
+        .header = rim.header,
         .output_id = output,
         .tile = s.tile,
         .workspace = s.workspace_id,
@@ -667,6 +742,7 @@ fn manualTileBox(s: *Surface, tile: snap.Tile) Box {
         if (s.manual_half.output_id != 0) {
             var prior = s.manual_half;
             prior.rim_depth = half.rim_depth;
+            prior.header = half.header;
             s.manual_half = if (std.meta.eql(prior, half)) half else .{};
         }
         return half.box;
@@ -680,15 +756,19 @@ fn halfEligible(s: *Surface) bool {
         s.phase != c.INITIAL and !s.drag_restore.pending and !s.drag_restore.held;
 }
 
-fn halfClient(box: Box, depth: i32) ?Box {
-    if (depth < 0 or @as(i64, box.width) <= 2 * @as(i64, depth) or @as(i64, box.height) <= 2 * @as(i64, depth)) return null;
-    return .{ .x = c.rediwm_node_coordinate(@as(i64, box.x) + depth), .y = c.rediwm_node_coordinate(@as(i64, box.y) + depth), .width = box.width - 2 * depth, .height = box.height - 2 * depth };
+fn halfClient(box: Box, depth: i32, header: i32) ?Box {
+    if (depth < 0 or header < 0 or @as(i64, box.width) <= 2 * @as(i64, depth) or @as(i64, box.height) <= 2 * @as(i64, depth) + header) return null;
+    return .{ .x = c.rediwm_node_coordinate(@as(i64, box.x) + depth), .y = c.rediwm_node_coordinate(@as(i64, box.y) + depth + header), .width = box.width - 2 * depth, .height = box.height - 2 * depth - header };
+}
+
+fn halfRim(rim: band.Rim, half: c.struct_half_placement) bool {
+    return band.depth(rim) == half.rim_depth and rim.header == half.header;
 }
 
 fn matchingHalf(entry: Entry, half: c.struct_half_placement) bool {
-    const client = halfClient(half.box, half.rim_depth) orelse return false;
+    const client = halfClient(half.box, half.rim_depth, half.header) orelse return false;
     return entry.state == 0 and entry.tiled_edges == tiledEdges(@fromBackingInt(@intCast(half.tile - 1))) and
-        (entry.edges == 0 or entry.edges == innerEdge(@fromBackingInt(@intCast(half.tile - 1)))) and entry.restore_drag == 0 and band.depth(entry.rim) == half.rim_depth and std.meta.eql(entry.box, client);
+        (entry.edges == 0 or entry.edges == innerEdge(@fromBackingInt(@intCast(half.tile - 1)))) and entry.restore_drag == 0 and halfRim(entry.rim, half) and std.meta.eql(entry.box, client);
 }
 
 // Initial grab requires actually settled client geometry and no competing
@@ -696,17 +776,17 @@ fn matchingHalf(entry: Entry, half: c.struct_half_placement) bool {
 export fn window_half_target(s: *Surface, result: *c.struct_half_placement, settled: bool) bool {
     if (!halfEligible(s)) return false;
     const half = halfGeometry(s) orelse return false;
-    const client = halfClient(half.box, half.rim_depth) orelse return false;
+    const client = halfClient(half.box, half.rim_depth, half.header) orelse return false;
     if (settled) {
         // Ordinary buffer commits have no configure serial and retain only
         // the applied mode flags. Match placement against actual geometry.
         const ack = s.window.ack;
         if (s.server.*.locker != null or s.blocked or !c.window_visible(s) or ack.state != 0 or
             ack.tiled_edges != tiledEdges(@fromBackingInt(@intCast(half.tile - 1))) or
-            band.depth(ack.rim) != half.rim_depth or (ack.serial != 0 and !matchingHalf(ack, half)) or !std.meta.eql(window_bounds(s), client)) return false;
+            !halfRim(ack.rim, half) or (ack.serial != 0 and !matchingHalf(ack, half)) or !std.meta.eql(window_bounds(s), client)) return false;
         if (half.rim_depth != 0) {
             const frame = band.appliedFrame(s) orelse return false;
-            if (frame.depth != half.rim_depth or !std.meta.eql(frame.box, half.box)) return false;
+            if (frame.depth != half.rim_depth or frame.header != half.header or !std.meta.eql(frame.box, half.box)) return false;
         }
         if (s.pending_window.ack.serial != 0 and !matchingHalf(s.pending_window.ack, half)) return false;
         for (queue(s)) |entry| if (!matchingHalf(entry, half)) return false;
@@ -724,9 +804,9 @@ export fn window_half_resize(s: *Surface, expected: *const c.struct_half_placeme
     const tile: snap.Tile = @fromBackingInt(@intCast(half.tile - 1));
     if (tile == .left and box.x != half.box.x) return false;
     if (tile == .right and @as(i64, box.x) + box.width != @as(i64, half.box.x) + half.box.width) return false;
-    const client = halfClient(box, half.rim_depth) orelse return false;
+    const client = halfClient(box, half.rim_depth, half.header) orelse return false;
     const rim = band.snapshot(s);
-    if (band.depth(rim) != half.rim_depth) return false;
+    if (!halfRim(rim, half)) return false;
     s.manual_snap_output = half.output_id;
     s.manual_half = half;
     s.manual_half.box = box;
@@ -749,8 +829,8 @@ fn edgeEligible(s: *Surface) bool {
         snap_enabled(host.*.context)
     else
         false;
-    if (server.*.locker != null or server.*.automatic_layout or !enabled or s.top == null or s.xwayland or s.owner != null or s.root != s or
-        s.base == null or s.map_id == 0 or s.phase == c.INITIAL or s.minimized or s.maximized or s.fullscreen or s.tile != 0 or
+    if (server.*.locker != null or (server.*.automatic_layout and !layouts.snapsIntoStrip(s)) or !enabled or !isWindow(s) or s.owner != null or s.root != s or
+        s.base == null or s.map_id == 0 or (!isX11(s) and s.phase == c.INITIAL) or s.minimized or s.maximized or s.fullscreen or s.tile != 0 or
         s.automatic_box.width != 0 or s.drag_restore.pending or s.restore.width != 0 or s.blocked or !c.window_visible(s)) return false;
     // Applied resize edges describe the completed anchor, not a live grab.
     if (s.window.ack.state != 0 or s.window.ack.tiled_edges != 0) return false;
@@ -768,7 +848,7 @@ fn edgeTarget(s: *Surface, x: f64, y: f64, held: ?seam.Holding, result: *c.struc
     result.* = .{};
     if (!edgeEligible(s)) return false;
     const server = s.server;
-    for (server.*.heads[0..server.*.head_count]) |*head| {
+    for (server.*.heads[0..server.*.head_count], 0..) |*head, index| {
         if (!c.rediwm_snap_contains(head.box, x, y)) continue;
         const output_id = snapOutputIdentity(server, head);
         if (output_id == 0) return false;
@@ -778,6 +858,13 @@ fn edgeTarget(s: *Surface, x: f64, y: f64, held: ?seam.Holding, result: *c.struc
             if (lease.output.id != output_id) return false;
             break :blk lease.target;
         } else snap.targetAt(x, y, head.box, area, open) orelse return false;
+        if (server.*.automatic_layout) {
+            // Beside or into a column of the strip, not a part of the screen.
+            const tile = if (target == .tile) target.tile else return false;
+            const landing = layouts.stripSnapBox(s, index, tile) orelse return false;
+            result.* = .{ .output_id = output_id, .kind = @intCast(c.EDGE_SNAP_STRIP + @as(c_int, @backingInt(tile))), .box = landing };
+            return true;
+        }
         const outer = snap.targetRect(Box, area, target, windowGap(s));
         const box = band.inset(s, outer);
         if (!validRestoreSize(box)) return false;
@@ -856,10 +943,21 @@ fn applyEdgeDrop(s: *Surface, target: c.struct_edge_snap, origin: [*c]const Box)
     if (!validRestoreSize(before)) return false;
     const saved = if (origin != null) origin.* else before;
     if (!validRestoreSize(saved) or saved.width != before.width or saved.height != before.height) return false;
-    s.restore = saved;
+    if (target.kind >= c.EDGE_SNAP_STRIP) {
+        for (s.server.*.heads[0..s.server.*.head_count], 0..) |*head, index| {
+            if (snapOutputIdentity(s.server, head) == target.output_id) return layouts.stripSnap(s, index, @fromBackingInt(@intCast(target.kind - c.EDGE_SNAP_STRIP)), saved);
+        }
+        return false;
+    }
     s.manual_snap_output = target.output_id;
+    if (isX11(s)) {
+        c.xwm_set_floating(s, saved);
+        return c.xwm_apply_snap(s, if (target.kind == 1) 0 else target.kind - 1, target.kind == 1);
+    }
+    s.restore = saved;
     s.manual_half = .{};
     s.maximized = target.kind == 1;
+    s.maximize_tile = 0;
     s.tile = if (s.maximized) 0 else target.kind - 1;
     configure(s, band.inset(s, target.box), 0, if (s.maximized) c.XDG_TOPLEVEL_STATE_MAXIMIZED else 0, if (s.tile != 0) tiledEdges(@fromBackingInt(@intCast(s.tile - 1))) else 0, 0, band.snapshot(s));
     return true;
@@ -885,11 +983,12 @@ fn validRestoreSize(box: Box) bool {
 }
 
 // Only a committed manual XDG placement has a known floating restore box.
-// Fullscreen, automatic tiling, transients, X11 and in-flight mode changes
+// Fullscreen, automatic tiling, transients and in-flight mode changes
 // retain their previous policy.
 export fn window_drag_restore_can(s: *Surface) bool {
-    if (s.server.*.locker != null or s.server.*.head_count == 0 or s.top == null or s.xwayland or
-        s.root == null or s.map_id == 0 or s.phase == c.INITIAL or s.minimized or s.owner != null or s.fullscreen or
+    if (isX11(s) and (s.maximized or s.tile != 0) and !c.xwm_floating(s, &s.restore)) return false;
+    if (s.server.*.locker != null or s.server.*.head_count == 0 or !isWindow(s) or
+        s.root == null or s.map_id == 0 or (!isX11(s) and s.phase == c.INITIAL) or s.minimized or s.owner != null or s.fullscreen or
         s.automatic_box.width != 0 or s.drag_restore.pending or s.drag_restore.held or !validRestoreSize(s.restore))
         return false;
     const ack = s.window.ack;
@@ -923,6 +1022,7 @@ fn restoreDragBox(s: *Surface, size: Box) Box {
 }
 
 fn dragPosition(s: *Surface, box: Box) void {
+    if (isX11(s)) return ipcPosition(s, box.x, box.y);
     c.rediwm_node_set_position(&s.tree.*.node, c.rediwm_node_coordinate(@as(i64, box.x) - s.window.geometry.x), c.rediwm_node_coordinate(@as(i64, box.y) - s.window.geometry.y));
 }
 
@@ -957,6 +1057,11 @@ export fn window_drag_restore_start(s: *Surface, press_x: f64, press_y: f64, x: 
         s.automatic_floating = true;
     }
     s.restore = restoreDragBox(s, s.restore);
+    if (isX11(s)) {
+        c.xwm_set_floating(s, s.restore);
+        s.maximize_tile = 0;
+        return c.xwm_apply_snap(s, 0, false);
+    }
     window_configure(s);
     // The old maximized/tiled buffer stays put until the client commits
     // the floating configure; do not move or scale it asynchronously.
@@ -1016,6 +1121,12 @@ export fn window_drag_restore_end(s: *Surface, cancel: bool) void {
     s.tile = drag.tile;
     s.automatic_override = drag.automatic_override;
     s.automatic_floating = drag.automatic_floating;
+    if (isX11(s)) {
+        c.xwm_set_floating(s, s.restore);
+        s.restore = .{};
+        _ = c.xwm_apply_snap(s, if (drag.maximized) 0 else drag.tile, drag.maximized);
+        return;
+    }
     const tiled_edges = if (s.tile != 0) tiledEdges(@fromBackingInt(@intCast(s.tile - 1))) else 0;
     configure(s, cancelledBox(s), 0, if (s.maximized) c.XDG_TOPLEVEL_STATE_MAXIMIZED else 0, tiled_edges, 0, band.snapshot(s));
 }
@@ -1071,34 +1182,175 @@ export fn window_tile_step(target: ?*Surface, action: c_int) bool {
 
 /// Same actual constraints for the visible control band and Start's preview
 /// band. No preview-specific placement math or configure path.
-pub fn bandTileAvailable(s: *Surface, tile: snap.Tile) bool {
-    if (s.owner != null or s.fullscreen or s.minimized or s.top == null or s.root == null or s.server.*.locker != null) return false;
+pub fn bandTileCommand(s: *Surface, tile: snap.Tile) layouts.BandTile {
+    if (s.owner != null or s.fullscreen or s.minimized or !isWindow(s) or s.root == null or s.server.*.locker != null) return .unavailable;
+    const command = layouts.bandTile(s, tile);
+    if (command != .manual) return command;
     const restore = s.tile == @as(u32, @backingInt(tile)) + 1 and !s.maximized;
     const box = band.inset(s, snap.tileRect(Box, manualArea(s), tile, windowGap(s)));
     const limits = s.window.limits;
-    return restore or (validRestoreSize(box) and box.width >= limits.min_width and box.height >= limits.min_height and
-        (limits.max_width == 0 or box.width <= limits.max_width) and (limits.max_height == 0 or box.height <= limits.max_height));
+    return if (restore or (validRestoreSize(box) and box.width >= limits.min_width and box.height >= limits.min_height and
+        (limits.max_width == 0 or box.width <= limits.max_width) and (limits.max_height == 0 or box.height <= limits.max_height)))
+        .manual
+    else
+        .unavailable;
 }
 
-pub fn bandTile(s: *Surface, tile: snap.Tile) void {
-    if (!bandTileAvailable(s, tile)) return;
+pub fn bandTileAvailable(s: *Surface, tile: snap.Tile) bool {
+    return bandTileCommand(s, tile) != .unavailable;
+}
+
+pub fn bandTile(s: *Surface, tile: snap.Tile, expected: layouts.BandTile) bool {
+    if (!std.meta.eql(expected, bandTileCommand(s, tile))) return false;
+    switch (expected) {
+        .unavailable => return false,
+        .strip => |command| return layouts.runBandStrip(s, command),
+        .manual => {
+            var change = layouts.Control.start(s);
+            defer change.end();
+            // Taking the snapshot can reflow the desktop.
+            if (bandTileCommand(s, tile) != .manual) return false;
+            applyBandManual(s, tile);
+            return true;
+        },
+    }
+}
+
+fn applyBandManual(s: *Surface, tile: snap.Tile) void {
     const restore = s.tile == @as(u32, @backingInt(tile)) + 1 and !s.maximized;
     applyLayout(s, if (restore) .floating else .{ .tiled = tile });
 }
 
+/// Out of a strip, to where it last floated.
+pub fn floatFromStrip(s: *Surface) void {
+    applyLayout(s, .floating);
+}
+
 fn applyLayout(s: *Surface, next: snap.Layout) void {
     interruptRestoreDrag(s);
+    if (isX11(s)) {
+        const back: u32 = if (next == .floating and s.maximized) s.maximize_tile else 0;
+        if (next == .floating and back == 0) s.manual_snap_output = 0;
+        s.strip_return = .{};
+        _ = c.xwm_apply_snap(s, if (next == .tiled) @as(u32, @backingInt(next.tiled)) + 1 else back, next == .maximized);
+        return;
+    }
     rememberFloating(s);
     s.automatic_box = .{};
     s.automatic_edges = 0;
     s.automatic_output = 0;
+    s.strip_return = .{};
     s.automatic_override = s.server.*.automatic_layout;
     s.automatic_floating = s.automatic_override;
+    // A maximized window goes back to the tile it came from, as in Classic.
+    const back: u32 = if (next == .floating and s.maximized) s.maximize_tile else 0;
+    s.maximize_tile = if (next == .maximized) s.tile else 0;
     s.maximized = next == .maximized;
+    if (back != 0) {
+        s.tile = back;
+        s.manual_half = .{};
+        window_configure(s);
+        return;
+    }
     if (next == .floating) s.manual_snap_output = 0;
     s.manual_half = .{};
     s.tile = if (next == .tiled) @as(u32, @backingInt(next.tiled)) + 1 else 0;
     window_configure(s);
+}
+
+/// For undo and saved layouts: the window becomes a floating one in `box`.
+pub fn restoreFloating(s: *Surface, box: Box) void {
+    if (!isWindow(s)) return;
+    interruptRestoreDrag(s);
+    if (isX11(s)) {
+        s.strip_return = .{};
+        s.manual_snap_output = 0;
+        if (floats(s)) return c.xwm_resize(s, box, 0);
+        c.xwm_set_floating(s, box);
+        _ = c.xwm_apply_snap(s, 0, false);
+        return;
+    }
+    const free = s.tile == 0 and s.automatic_box.width == 0 and !s.maximized and !s.fullscreen;
+    const at = window_bounds(s);
+    s.tile = 0;
+    s.manual_half = .{};
+    s.manual_snap_output = 0;
+    s.automatic_box = .{};
+    s.automatic_edges = 0;
+    s.automatic_output = 0;
+    s.strip_return = .{};
+    s.restore = box;
+    // Only the place changes: the client has nothing to answer.
+    if (free and s.serials.size == 0 and at.width == box.width and at.height == box.height) return ipcPosition(s, box.x, box.y);
+    window_configure(s);
+}
+
+/// As `restoreFloating`, snapped to `tile` on the display `output`. `floating`
+/// is where it goes when it leaves the tile, if known.
+pub fn restoreTile(s: *Surface, tile: snap.Tile, floating: Box, output: u64) void {
+    if (!isWindow(s)) return;
+    if (validRestoreSize(floating)) {
+        if (isX11(s)) c.xwm_set_floating(s, floating) else s.restore = floating;
+    }
+    s.manual_snap_output = output;
+    applyLayout(s, .{ .tiled = tile });
+}
+
+/// Moves a window placed by a strip so that its geometry begins at `x`, `y`,
+/// with the answers still under way. Its floating place is not touched.
+pub fn stripMove(s: *Surface, x: i32, y: i32) struct { x: i64, y: i64 } {
+    for (queue(s)) |*entry| ipcAnchor(entry, x, y);
+    ipcAnchor(&s.pending_window.ack, x, y);
+    const at = window_bounds(s);
+    const dx = @as(i64, x) - at.x;
+    const dy = @as(i64, y) - at.y;
+    if (dx != 0 or dy != 0) shift(s, dx, dy);
+    return .{ .x = dx, .y = dy };
+}
+
+/// Whether an answer still under way changes the size to another than this, by
+/// more than a pixel of rounding.
+pub fn resizing(s: *Surface, width: i32, height: i32) bool {
+    for (queue(s)) |entry| if (otherSize(entry, width, height)) return true;
+    return otherSize(s.pending_window.ack, width, height);
+}
+
+fn otherSize(entry: Entry, width: i32, height: i32) bool {
+    return entry.serial != 0 and entry.box.width != 0 and (@abs(entry.box.width - width) > 1 or @abs(entry.box.height - height) > 1);
+}
+
+/// Maximizes or covers the display, or stops doing so.
+pub fn restoreMode(s: *Surface, maximized: bool, full: bool) void {
+    if (isX11(s)) {
+        if (s.fullscreen != full) _ = c.xwm_toggle_mode(s, true);
+        if (s.maximized != maximized) _ = c.xwm_toggle_mode(s, false);
+        return;
+    }
+    if (s.top == null) return;
+    if (s.fullscreen != full) {
+        if (!full) s.fullscreen_head = null;
+        mode(s, true, full);
+    }
+    if (s.maximized != maximized) mode(s, false, maximized);
+}
+
+/// Leaves a snapped place for the split layout, which sends the new size.
+pub fn restoreAutomatic(s: *Surface, floating: Box) void {
+    if (!isWindow(s)) return;
+    s.strip_return = .{};
+    if (s.automatic_box.width != 0) return;
+    if (isX11(s)) {
+        // The placement of the next pass takes over from the tile.
+        s.tile = 0;
+        s.manual_snap_output = 0;
+        if (validRestoreSize(floating)) c.xwm_set_floating(s, floating);
+        return;
+    }
+    interruptRestoreDrag(s);
+    s.tile = 0;
+    s.manual_half = .{};
+    s.manual_snap_output = 0;
+    if (validRestoreSize(floating)) s.restore = floating;
 }
 
 fn mode(s: *Surface, full: bool, enabled: bool) void {
@@ -1108,15 +1360,55 @@ fn mode(s: *Surface, full: bool, enabled: bool) void {
     if (full) {
         s.fullscreen = enabled;
     } else {
+        if (enabled and !s.maximized) s.maximize_tile = s.tile;
+        const back: u32 = if (!enabled and s.maximized) s.maximize_tile else 0;
         s.maximized = enabled;
         if (enabled) {
             s.tile = 0;
             s.manual_half = .{};
+        } else {
+            if (back != 0) s.tile = back;
+            s.maximize_tile = 0;
         }
         if (!enabled and s.tile == 0) s.manual_snap_output = 0;
     }
     if (s.phase != c.INITIAL) window_configure(s);
 }
+/// Gives `s` the place `from` has: workspace, mode and tile with the floating
+/// bounds they return to, or otherwise its position and size.
+export fn window_take_place(s: *Surface, from: *Surface) void {
+    if (s.map_id == 0 or s.tree == null or s.top == null) return;
+    interruptRestoreDrag(s);
+    const bounds = window_bounds(from);
+    const free = !from.maximized and !from.fullscreen and from.tile == 0 and from.automatic_box.width == 0;
+    const settled = free and !s.maximized and !s.fullscreen and s.tile == 0 and s.automatic_box.width == 0 and s.restore.width == 0;
+    s.workspace_id = from.workspace_id;
+    s.maximized = from.maximized;
+    s.maximize_tile = from.maximize_tile;
+    s.fullscreen = from.fullscreen;
+    s.fullscreen_head = from.fullscreen_head;
+    s.tile = from.tile;
+    s.manual_snap_output = from.manual_snap_output;
+    s.manual_half = from.manual_half;
+    s.automatic_box = from.automatic_box;
+    s.automatic_edges = from.automatic_edges;
+    s.automatic_output = from.automatic_output;
+    // As in Classic, a new front does not take back the old one's snap.
+    s.strip_return = .{};
+    from.strip_return = .{};
+    s.automatic_floating = from.automatic_floating;
+    s.automatic_override = from.automatic_override;
+    window_put(s, bounds.x, bounds.y);
+    const size = window_bounds(s);
+    s.restore = if (!free) from.restore else if (settled and size.width == bounds.width and size.height == bounds.height) .{} else bounds;
+    if (s.phase != c.INITIAL and (!free or s.restore.width != 0)) window_configure(s);
+}
+
+/// Moves the window's geometry, and every answer still under way, to `x`, `y`.
+export fn window_put(s: *Surface, x: i32, y: i32) void {
+    ipcPosition(s, x, y);
+}
+
 // The native shell uses the same requested-mode and configure queue as
 // client xdg requests. A second shortcut may precede the first client ack.
 export fn window_toggle_mode(target: ?*Surface, full: bool) bool {
@@ -1133,6 +1425,17 @@ export fn window_toggle_mode(target: ?*Surface, full: bool) bool {
         mode(s, false, !s.maximized);
     }
     return true;
+}
+export fn window_set_mode(target: ?*Surface, full: bool, enabled: bool, head: ?*c.struct_output_head) bool {
+    const s = target orelse return false;
+    if (s.root == null or s.minimized or s.server.*.locker != null) return false;
+    // X11 clients choose their display by position.
+    if (full and enabled and head != null and s.top != null and s.phase != c.INITIAL) {
+        s.fullscreen_head = head;
+        mode(s, true, true);
+        return true;
+    }
+    return (if (full) s.fullscreen else s.maximized) == enabled or window_toggle_mode(s, full);
 }
 fn maximize(_: Client, r: R) callconv(.c) void {
     mode(surface(r), false, true);
@@ -1154,4 +1457,4 @@ fn menu(client: Client, r: R, seat: R, serial: u32, x: i32, y: i32) callconv(.c)
     const s = surface(r);
     if (s.server.*.show_window_menu) |show| show(s, client, seat, serial, x, y);
 }
-export const window_requests = c.struct_xdg_toplevel_interface{ .destroy = wl.destroy_request, .set_parent = c.window_parent, .set_title = title, .set_app_id = appId, .show_window_menu = menu, .move = move, .resize = resize, .set_max_size = maximum, .set_min_size = minimum, .set_maximized = maximize, .unset_maximized = unmaximize, .set_fullscreen = fullscreen, .unset_fullscreen = unfullscreen, .set_minimized = minimize };
+export const window_requests = c.struct_xdg_toplevel_interface{ .destroy = destroy, .set_parent = c.window_parent, .set_title = title, .set_app_id = appId, .show_window_menu = menu, .move = move, .resize = resize, .set_max_size = maximum, .set_min_size = minimum, .set_maximized = maximize, .unset_maximized = unmaximize, .set_fullscreen = fullscreen, .unset_fullscreen = unfullscreen, .set_minimized = minimize };

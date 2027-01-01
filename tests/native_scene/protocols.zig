@@ -26,6 +26,8 @@ pub var globals: usize = 0;
 pub var errors: usize = 0;
 pub var last_error: u32 = 0;
 pub var watch_toplevel: R = null;
+pub var watch_gesture: R = null;
+pub var gesture_cancelled: bool = false;
 pub var toplevel_close_count: usize = 0;
 pub var toplevel_states: [6]u32 = @splat(0);
 pub var toplevel_state_count: usize = 0;
@@ -381,6 +383,13 @@ export fn wl_resource_post_event(r: R, opcode: u32, ...) void {
         @memcpy(toplevel_states[0..toplevel_state_count], values[0..toplevel_state_count]);
     }
     if (r == entries[3].handle()) events[opcode] += 1;
+    if (watch_gesture != null and watch_gesture == r and opcode == c.ZWP_POINTER_GESTURE_SWIPE_V1_END) {
+        var args = @cVaStart();
+        defer @cVaEnd(&args);
+        _ = @cVaArg(&args, u32);
+        _ = @cVaArg(&args, u32);
+        gesture_cancelled = @cVaArg(&args, i32) != 0;
+    }
     if (r == entries[6].handle()) {
         late_events += 1;
         if (opcode < method_events.len) method_events[opcode] += 1;
@@ -568,7 +577,14 @@ const Surface = c.struct_surface;
 export fn map_content(_: *Surface) void {}
 export fn desktop_windows_changed(_: *c.struct_server) void {}
 export fn desktop_changed(_: *c.struct_server) void {}
+export fn desktop_peek_end(_: ?*anyopaque) void {}
 export fn repaint(_: *c.struct_server) void {}
+export fn frame_time_ms() u32 {
+    return 0;
+}
+export fn pointer_relative(_: *c.struct_seat, _: u64, _: f64, _: f64, _: f64, _: f64) void {}
+export const seat_pointer_events: c.struct_wl_pointer_listener = .{};
+export fn seat_cancel_buttons(_: *c.struct_seat) void {}
 
 test "modal ownership rejects cycles, orders transients and restores focus" {
     globals = 0;
@@ -634,6 +650,62 @@ test "modal ownership rejects cycles, orders transients and restores focus" {
     c.window_unparent(dialog);
     try expect(child.owner == parent and dialog.owner == null and server.pending_focus == 1);
     try expect(child.tree.*.node.enabled);
+}
+
+test "the system bell reaches the desktop unless the session is locked" {
+    globals = 0;
+    const Heard = struct {
+        var count: u32 = 0;
+        fn ring(_: ?*anyopaque) callconv(.c) void {
+            count += 1;
+        }
+    };
+    const host: c.struct_desktop_host = .{ .system_bell = Heard.ring };
+    var server: c.struct_server = .{};
+    try expect(c.init_system_bell(&server));
+    bindings[0].?(null, &server, 1, 0);
+    const ring = entries[0].requests(c.struct_xdg_system_bell_v1_interface).ring.?;
+    ring(null, entries[0].handle(), null);
+    try expect(Heard.count == 0);
+    server.desktop_input = &host;
+    ring(null, entries[0].handle(), null);
+    try expect(Heard.count == 1);
+    var lock: u32 = 0;
+    server.locker = @ptrCast(@alignCast(&lock));
+    ring(null, entries[0].handle(), null);
+    try expect(Heard.count == 1);
+}
+
+test "decoration objects are unique, validated and never outlive their toplevel" {
+    globals = 0;
+    errors = 0;
+    var server: c.struct_server = .{};
+    try expect(c.init_decorations(&server));
+    var surface: c.struct_surface = .{ .server = &server, .top = entries[2].handle() };
+    entries[2].data = &surface;
+    bindings[0].?(null, &server, 1, 0);
+    const get = entries[0].requests(c.struct_zxdg_decoration_manager_v1_interface).get_toplevel_decoration.?;
+    var image: u32 = 0;
+    surface.latest = @ptrCast(&image);
+    get(null, entries[0].handle(), 1, surface.top);
+    try expect(errors == 1 and last_error == c.ZXDG_TOPLEVEL_DECORATION_V1_ERROR_UNCONFIGURED_BUFFER and surface.decoration == null);
+    surface.latest = null;
+    get(null, entries[0].handle(), 1, surface.top);
+    try expect(errors == 1 and surface.decoration == entries[1].handle());
+    get(null, entries[0].handle(), 3, surface.top);
+    try expect(errors == 2 and last_error == c.ZXDG_TOPLEVEL_DECORATION_V1_ERROR_ALREADY_CONSTRUCTED);
+    const requests = entries[1].requests(c.struct_zxdg_toplevel_decoration_v1_interface);
+    requests.set_mode.?(null, surface.decoration, 7);
+    try expect(errors == 3 and last_error == c.ZXDG_TOPLEVEL_DECORATION_V1_ERROR_INVALID_MODE and surface.decoration_request == 0);
+    requests.set_mode.?(null, surface.decoration, c.ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+    try expect(surface.decoration_request == c.ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+    requests.unset_mode.?(null, surface.decoration);
+    try expect(surface.decoration_request == 0);
+    c.window_requests.destroy.?(null, surface.top);
+    try expect(errors == 4 and last_error == c.ZXDG_TOPLEVEL_DECORATION_V1_ERROR_ORPHANED and surface.top != null);
+    requests.destroy.?(null, surface.decoration);
+    try expect(errors == 4 and surface.decoration == null);
+    entries[2] = .{};
 }
 
 // The actual xdg-dialog requests and window_focus configure path supply
@@ -864,6 +936,9 @@ test {
     _ = @import("output_geometry.zig");
     _ = @import("output_membership.zig");
     _ = @import("output_layout.zig");
+    _ = @import("shortcuts_inhibit.zig");
+    _ = @import("gestures.zig");
+    _ = @import("hints.zig");
 }
 
 test "trusted shell activation tokens require active unlocked desktop focus" {

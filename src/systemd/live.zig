@@ -2,7 +2,7 @@
 
 const dbus = @import("dbus");
 const wire = dbus.wire;
-const gpa = @import("../main.zig").gpa;
+const gpa = @import("memory").gpa;
 const edit = @import("../systemd_edit.zig");
 const systemd_mod = @import("../systemd.zig");
 const Client = systemd_mod.Client;
@@ -29,7 +29,7 @@ pub fn hide(self: *Client) void {
 /// query, then let it go.
 pub fn lease(self: *Client) void {
     if (self.lease_timer == null) {
-        self.lease_timer = self.server.wl_server.getEventLoop().addTimer(*Client, leaseExpired, self) catch return;
+        self.lease_timer = self.port.loop.addTimer(*Client, leaseExpired, self) catch return;
     }
     self.lease_timer.?.timerUpdate(lease_ms) catch return;
     self.leased = true;

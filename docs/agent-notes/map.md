@@ -232,7 +232,9 @@ and `effects/minimize_mesh.zig` (minimize snapshots and deformation),
 * **D-Bus** (`dbus/`): `connection.zig` (+ `connection_calls.zig`,
   `connection_io.zig`), `wire.zig`.
 * `network/manager.zig` (+ `manager_*.zig`, NetworkManager), `bluetooth.zig`,
-  `audio/`, `printing/` (CUPS, `AGENTS.md` there), `systemd.zig`
+  `audio/` (event sounds: `sound_catalog.zig` lookup, `sound_policy.zig` when,
+  `event_sounds.zig` playback, `sounds.zig` and `native_sounds.zig` hosts),
+  `printing/` (CUPS, `AGENTS.md` there), `systemd.zig`
   (+ `systemd/`), `brightness.zig`, `power_profiles.zig`.
 * **Configuration**: `config/` reads and writes it (`loader.zig` +
   `loader_parse`/`fields`/`edit`/`compare.zig`); `config_runtime/` applies it

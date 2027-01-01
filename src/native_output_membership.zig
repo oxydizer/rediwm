@@ -14,6 +14,8 @@ export fn output_membership(view: *c.struct_scene_view, mask: u32) void {
     const surface: *c.struct_surface = view.surface;
     c.color_membership(surface);
     if (changed == 0) return;
+    // Membership settles after the shell looked at this frame.
+    if (surface.server.*.docks != null) c.desktop_changed(surface.server);
 
     const bindings = &surface.server.*.output_bindings;
     var link = bindings.next;
@@ -40,6 +42,9 @@ export fn output_remove_head(head: *Head) void {
         output_membership(&surface.visual, surface.visual.outputs & ~bit(head));
         if (surface.fullscreen_head == head) surface.fullscreen_head = null;
     }
+
+    if (server.docks) |docks| docks.*.output_gone.?(head);
+    if (server.virtual_output_gone) |forget| forget(head);
 
     // Deliver leave before invalidating retained bindings. Reusing this
     // head slot must never associate old resources with a new monitor.

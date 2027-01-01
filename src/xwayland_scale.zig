@@ -55,6 +55,12 @@ pub fn worldLength(value: i32, factor: f64) i32 {
     return @intFromFloat(@ceil(@as(f64, @floatFromInt(value)) / factor - 1e-9));
 }
 
+/// ICCCM's size increments: `base` and as many whole steps as fit.
+pub fn wholeSteps(length: anytype, base: @TypeOf(length), step: @TypeOf(length)) @TypeOf(length) {
+    if (step <= 1 or length <= base) return length;
+    return base + @divTrunc(length - base, step) * step;
+}
+
 pub fn worldFloor(value: i32, factor: f64) i32 {
     return @intFromFloat(@floor(@as(f64, @floatFromInt(value)) / factor + 1e-9));
 }

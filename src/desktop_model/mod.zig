@@ -13,6 +13,7 @@ pub const overview = @import("overview.zig");
 pub const paired_presentation = @import("paired_presentation.zig");
 pub const resize = @import("resize.zig");
 pub const saved_layout = @import("saved_layout.zig");
+pub const show_desktop = @import("show_desktop.zig");
 pub const stacking = @import("stacking.zig");
 pub const strip_motion = @import("strip_motion.zig");
 pub const switcher_keys = @import("switcher_keys.zig");
@@ -41,6 +42,7 @@ test {
     _ = paired_presentation;
     _ = resize;
     _ = saved_layout;
+    _ = show_desktop;
     _ = stacking;
     _ = strip_motion;
     _ = switcher_keys;

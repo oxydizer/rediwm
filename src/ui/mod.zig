@@ -55,6 +55,7 @@ pub const widgets = struct {
     pub const progress_ring = @import("widgets/progress_ring.zig");
     pub const title_rail = @import("widgets/title_rail.zig");
     pub const title_tabs = @import("widgets/title_tabs.zig");
+    pub const title_tabs_paint = @import("widgets/title_tabs_paint.zig");
 };
 pub const anim = @import("anim.zig");
 pub const frame_clock = @import("frame_clock.zig");

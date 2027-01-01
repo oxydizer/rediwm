@@ -59,6 +59,12 @@ pub fn setBandHover(toplevel: *Toplevel, slot: ?Slot) void {
     sync(toplevel);
 }
 
+/// Whether a drag from the rim moves the window. A tile's rim is a control,
+/// not a move handle.
+pub fn bandMoves(toplevel: *const Toplevel) bool {
+    return toplevel.tile == null and toplevel.auto_target == null;
+}
+
 pub fn setBandPressed(toplevel: *Toplevel, slot: ?Slot) void {
     if (toplevel.band_pressed == slot) return;
     toplevel.band_pressed = slot;
@@ -112,6 +118,7 @@ pub fn syncControlBand(toplevel: *Toplevel) !void {
         .shape = toplevel.shapeKey(),
         .ring = chrome.outerBorder() + chrome.innerBorder(),
         .border = chrome.frameBorder(),
+        .backing = tokens.window_bg,
         .fill = tokens.window_band_fill orelse withAlpha(tokens.window_fg, 0.06),
         .hover_color = tokens.window_band_hover orelse withAlpha(accent, 0.4),
         .active_color = withAlpha(accent, std.math.clamp(tokens.window_band_active_alpha, 0, 1)),

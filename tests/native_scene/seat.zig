@@ -105,6 +105,9 @@ fn pickMapped(slot: ?usize) [*c]Surface {
     return if (surfaces[i].base != null) &surfaces[i] else null;
 }
 
+export fn frame_time_ns() u64 {
+    return 0;
+}
 export fn repaint(_: *Server) void {
     log(.repaint, .{});
 }
@@ -140,8 +143,20 @@ export fn drag_release(seat: *Seat) void {
 export fn drag_sync(_: *Seat) void {
     log(.drag_sync, .{});
 }
+export fn virtual_pointer_init(_: *Seat) bool {
+    return true;
+}
 export fn idle_init(_: *Seat) bool {
     return true;
+}
+export fn gestures_leave(_: *Seat, _: ?*Surface) void {}
+export fn shortcuts_init(_: *Seat) bool {
+    return true;
+}
+export fn shortcuts_sync(_: *Seat) void {}
+export fn shortcuts_revoke(seat: *Seat) bool {
+    defer seat.shortcuts_active = null;
+    return seat.shortcuts_active != null;
 }
 export fn activation_init(_: *Seat) bool {
     return true;
@@ -297,8 +312,10 @@ export fn window_modal(surface: [*c]Surface) [*c]Surface {
 export fn window_owner(surface: [*c]Surface) [*c]Surface {
     return if (surface.*.owner != null) surface.*.owner else surface;
 }
+var last_closed_index: i64 = -1;
 export fn window_close(surface: [*c]Surface) void {
-    log(.window_close, .{index(surface)});
+    last_closed_index = index(surface);
+    log(.window_close, .{last_closed_index});
 }
 var tile_action: c_int = 0;
 export fn window_tile_step(surface: [*c]Surface, action: c_int) bool {
@@ -320,6 +337,18 @@ export fn window_toggle_floating(surface: [*c]Surface) bool {
     return true;
 }
 var layout_action: c_int = 0;
+var top_toggles: usize = 0;
+var force_closes: usize = 0;
+export fn window_floating_state(_: [*c]Surface, _: *c.struct_desktop_window_state) void {}
+export fn window_always_on_top(_: [*c]const Surface) bool {
+    return top_toggles % 2 != 0;
+}
+export fn window_toggle_always_on_top(_: [*c]Surface) void {
+    top_toggles += 1;
+}
+export fn window_force_close(_: [*c]Surface) void {
+    force_closes += 1;
+}
 export fn window_layout_action(surface: [*c]Surface, action: c_int) bool {
     if (surface == null) return false;
     layout_action = action;
@@ -428,6 +457,19 @@ var divider_held = false;
 var divider_steps: usize = 0;
 var divider_cancelled = false;
 var divider_ends: usize = 0;
+export fn window_arrange_can(_: *Surface) bool {
+    return false;
+}
+export fn window_arrange_target(_: *Surface, _: f64, _: f64, _: *c.struct_edge_snap) bool {
+    return false;
+}
+export fn window_arrange_drop(_: *Surface, _: f64, _: f64, _: *const c.struct_edge_snap) bool {
+    return false;
+}
+// The traces have no strips.
+export fn window_seam_begin(_: *Surface, _: f64, _: f64) bool {
+    return false;
+}
 export fn window_divider_begin(_: *Surface, _: u32) bool {
     divider_held = divider_allowed;
     return divider_held;
@@ -717,8 +759,11 @@ test "emoji paste is fenced to the original mapped window and selection generati
     try expect(!c.desktop_emoji_valid(&isolated_server, &current));
     try expect(!c.desktop_emoji_paste(&isolated_server, &current, 47, 1, 0));
     isolated_server.locker = null;
-    seat.inhibited = true;
+    seat.shortcuts_active = &seat;
     try expect(!c.desktop_emoji_valid(&isolated_server, &current));
+    seat.shortcuts_active = null;
+    seat.inhibited = true; // A playing video only holds off idle.
+    try expect(c.desktop_emoji_valid(&isolated_server, &current));
     seat.inhibited = false;
     seat.active = false;
     try expect(!c.desktop_emoji_valid(&isolated_server, &current));
@@ -908,6 +953,107 @@ test "native IME candidate receives pointer targeting without stealing window se
     try expect(seat.selected == &application and seat.focus == &application);
 }
 
+/// Consumed like Classic's in any case, but only a tiling desktop saves, for
+/// the selected window's app.
+fn appChoiceKeys(seat: *Seat, events: *const c.struct_wl_keyboard_listener) !void {
+    const Saved = struct {
+        var count: usize = 0;
+        var window: u64 = 0;
+        var choice: c_int = 0;
+        fn save(_: ?*anyopaque, app_id: [*c]const u8, id: u64, wanted: c_int) callconv(.c) void {
+            std.debug.assert(std.mem.eql(u8, std.mem.span(app_id), "org.example.App"));
+            count += 1;
+            window = id;
+            choice = wanted;
+        }
+    };
+    const desktop = seat.server;
+    const before = desktop.*.desktop_input;
+    var host = before.*;
+    host.save_float_choice = Saved.save;
+    desktop.*.desktop_input = &host;
+    var name = "org.example.App".*;
+    const surface: *Surface = seat.selected;
+    surface.app_id = &name;
+    defer {
+        surface.app_id = null;
+        desktop.*.automatic_layout = false;
+        desktop.*.desktop_input = before;
+    }
+    Saved.count = 0;
+    for ([_]bool{ false, true }) |tiling| {
+        desktop.*.automatic_layout = tiling;
+        for ([_]c_int{ c.SHORTCUT_ALWAYS_FLOAT_APP, c.SHORTCUT_ALWAYS_TILE_APP, c.SHORTCUT_FORGET_APP }, [_]c_int{ 1, -1, 0 }, 1..) |code, choice, n| {
+            shortcut = code;
+            events.key.?(seat, null, 9, 9, 37, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+            try expect(seat.keys.size == 0);
+            events.key.?(seat, null, 10, 10, 37, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+            if (tiling) try expect(Saved.count == n and Saved.window == surface.map_id and Saved.choice == choice) else try expect(Saved.count == 0);
+        }
+    }
+    surface.app_id = null;
+    events.key.?(seat, null, 11, 11, 37, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 12, 12, 37, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(Saved.count == 3 and seat.keys.size == 0);
+}
+
+test "a shortcut inhibitor gets every shortcut but System Monitor and its own end" {
+    const Fixture = struct {
+        var launches: usize = 0;
+        var media: usize = 0;
+        fn launch(_: ?*anyopaque, _: u32, action: c_int) callconv(.c) bool {
+            launches += @intFromBool(action == c.SHORTCUT_MONITOR);
+            return true;
+        }
+        fn mediaKey(_: ?*anyopaque, _: u32) callconv(.c) bool {
+            media += 1;
+            return true;
+        }
+        /// Whether the client got the press.
+        fn tap(seat: *Seat, action: c_int) bool {
+            shortcut = action;
+            const events = &c.seat_keyboard_events;
+            events.key.?(seat, null, 1, 1, 30, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+            defer events.key.?(seat, null, 2, 2, 30, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+            return seat.keys.size != 0;
+        }
+    };
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    var host = Host.table;
+    host.launch_shortcut = Fixture.launch;
+    host.media_key = Fixture.mediaKey;
+    seat.server.*.desktop_input = &host;
+    seat.active = true;
+    seat.desktop_focus = false;
+    seat.server.*.locker = null;
+    locks_key = false;
+    popup = null;
+    menu = false;
+    seat.buttons = 0;
+    seat.grab.target = null;
+    seat.transfer = null;
+    seat.selected = &surfaces[0];
+    toggle_modes = 0;
+    // Without an inhibitor the key that ends one is ordinary.
+    host.media_key = null;
+    try expect(Fixture.tap(seat, c.SHORTCUT_RESTORE));
+    host.media_key = Fixture.mediaKey;
+    seat.shortcuts_active = seat;
+    for ([_]c_int{ c.SHORTCUT_NONE, c.SHORTCUT_NOOP, c.SHORTCUT_LOCK, c.SHORTCUT_FULLSCREEN, c.SHORTCUT_START, c.SHORTCUT_NEXT, c.SHORTCUT_SCREENSHOT_REGION, c.SHORTCUT_WORKSPACE_NEXT, c.SHORTCUT_SPAWN }) |action|
+        try expect(Fixture.tap(seat, action));
+    try expect(toggle_modes == 0 and Fixture.media == 0 and Fixture.launches == 0);
+    try expect(!Fixture.tap(seat, c.SHORTCUT_RESTORE) and seat.shortcuts_active == null);
+    try expect(!Fixture.tap(seat, c.SHORTCUT_FULLSCREEN) and toggle_modes == 1);
+    // The user's way out comes before a menu that has the keys.
+    menu = true;
+    seat.shortcuts_active = seat;
+    try expect(!Fixture.tap(seat, c.SHORTCUT_RESTORE) and seat.shortcuts_active == null);
+    menu = false;
+    seat.shortcuts_active = seat;
+    try expect(!Fixture.tap(seat, c.SHORTCUT_MONITOR) and Fixture.launches == 1 and seat.shortcuts_active == null);
+}
+
 test "native configured menu and mode shortcuts consume presses and matching releases" {
     const Fixture = struct {
         var calls_count: usize = 0;
@@ -956,6 +1102,7 @@ test "native configured menu and mode shortcuts consume presses and matching rel
     events.key.?(seat, null, 9, 9, 33, c.WL_KEYBOARD_KEY_STATE_PRESSED);
     events.key.?(seat, null, 10, 10, 33, c.WL_KEYBOARD_KEY_STATE_RELEASED);
     try expect(float_toggles == 1 and seat.keys.size == 0);
+    try appChoiceKeys(seat, events);
     shortcut = c.SHORTCUT_LAYOUT_MODE;
     events.key.?(seat, null, 11, 11, 34, c.WL_KEYBOARD_KEY_STATE_PRESSED);
     events.key.?(seat, null, 12, 12, 34, c.WL_KEYBOARD_KEY_STATE_RELEASED);
@@ -1490,6 +1637,64 @@ test "manual restore move consumes valid serial, holds through click slop and di
     c.seat_keyboard_events.key.?(seat, null, 8, 8, 1, c.WL_KEYBOARD_KEY_STATE_RELEASED);
 }
 
+test "an X11 request needs its window's own held press, and cancels only what it began" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    seat.active = true;
+    locks_key = false;
+    seat.inside = true;
+    popup = null;
+    panel = false;
+    under = 0;
+    defer under = null;
+    menu = false;
+    exclusive = null;
+    modal = null;
+    inside_target = true;
+    const target = &surfaces[0];
+    const ask = server.x11_grab.?;
+    const Press = struct {
+        fn held(on: *c.struct_seat) void {
+            on.hover = &surfaces[0];
+            on.buttons = 1;
+            on.press_serial = 99;
+        }
+    };
+    // No button; one that was used already; one on another window.
+    ask(target, 0, false);
+    Press.held(seat);
+    seat.press_serial = 0;
+    ask(target, 0, false);
+    Press.held(seat);
+    ask(&surfaces[1], 0, false);
+    try expect(seat.grab.target == null and seat.press_serial == 99);
+    // Behind the lock screen, minimized, or in fullscreen.
+    var lock: @typeInfo(@TypeOf(server.locker)).pointer.child = undefined;
+    server.locker = &lock;
+    ask(target, 0, false);
+    server.locker = null;
+    inline for (.{ "minimized", "fullscreen" }) |mode| {
+        @field(target, mode) = true;
+        ask(target, 0, false);
+        ask(target, c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT, false);
+        @field(target, mode) = false;
+    }
+    try expect(seat.grab.target == null and seat.press_serial == 99);
+    ask(target, 0, false);
+    try expect(seat.grab.target == target and seat.grab.x11_asked and seat.press_serial == 0);
+    ask(&surfaces[1], 0, true);
+    try expect(seat.grab.target == target);
+    ask(target, 0, true);
+    try expect(seat.grab.target == null and seat.buttons == 1);
+    ask(target, 0, false);
+    try expect(seat.grab.target == null);
+    // The same press by the way of Wayland is not the X11 client's to cancel.
+    Press.held(seat);
+    server.begin_grab.?(target, &slots[8].resource, 99, 0);
+    ask(target, 0, true);
+    try expect(seat.grab.target == target);
+}
+
 test "only a real moved grab can preview and a matching shown target drops on release" {
     const seat = try setup();
     defer c.seat_finish(seat);
@@ -1681,8 +1886,11 @@ test "one window menu retains XDG focus, genuine pointer authority, output and a
     // Model dismisses itself before its synchronous action.
     const id = Fixture.id;
     Fixture.dismiss(null);
-    c.desktop_window_action(&server, id, c.WINDOW_MAXIMIZE);
-    try expect(toggle_modes == 1 and !last_fullscreen and seat.xdg_menu_target == 0);
+    // Neither another window's ID nor a menu without its lease acts.
+    c.desktop_window_action(&server, id + 1, c.WINDOW_FORCE_CLOSE);
+    try expect(force_closes == 0 and top_toggles == 0);
+    c.desktop_window_action(&server, id, c.WINDOW_TOGGLE_ALWAYS_ON_TOP);
+    try expect(top_toggles == 1 and seat.xdg_menu_target == 0);
     server.sync_focus.?(seat);
     request(&surfaces[0], client, binding, 42, 20, 20);
     try expect(Fixture.id == 0);
@@ -1711,13 +1919,11 @@ test "one window menu retains XDG focus, genuine pointer authority, output and a
     try expect(Fixture.id == 0);
     seat.menu_release_target = surfaces[0].map_id;
     seat.menu_release_serial = 57;
-    surfaces[0].fullscreen = true;
     request(&surfaces[0], client, binding, 57, 20, 20);
-    try expect(c.desktop_window_state(&server, Fixture.id, &state) and state.fullscreen);
+    try expect(c.desktop_window_state(&server, Fixture.id, &state) and state.always_on_top);
     Fixture.dismiss(null);
-    c.desktop_window_action(&server, id, c.WINDOW_EXIT_FULLSCREEN);
-    try expect(toggle_modes == 2 and last_fullscreen);
-    surfaces[0].fullscreen = false;
+    c.desktop_window_action(&server, id, c.WINDOW_FORCE_CLOSE);
+    try expect(force_closes == 1);
     seat.menu_release_target = surfaces[0].map_id;
     seat.menu_release_serial = 58;
     request(&surfaces[0], client, binding, 58, 20, 20);
@@ -1738,21 +1944,45 @@ test "one window menu retains XDG focus, genuine pointer authority, output and a
     seat.keymap = -1;
 }
 
+extern fn switcher_time(ms: i64, reduced: bool) void;
+extern fn switcher_sample(context: ?*anyopaque, selected: u32, opening: bool, moving: [*c]bool) i32;
+var drawn_offset: i32 = 0;
 var switcher_draw_count: usize = 0;
+fn switcherNavigation(_: ?*anyopaque, code: u32) callconv(.c) c_int {
+    return switch (code) {
+        1 => c.SWITCHER_DISMISS,
+        28, 96 => c.SWITCHER_ACCEPT,
+        30 => c.SWITCHER_LEFT,
+        31 => c.SWITCHER_RIGHT,
+        41 => c.SWITCHER_ABOVE,
+        108 => c.SWITCHER_DOWN,
+        else => c.SWITCHER_STAY,
+    };
+}
 var switcher_hide_count: usize = 0;
 var switcher_box: c.struct_rediwm_snap = .{};
 var switcher_selection: usize = 0;
+var hub_id: u64 = 0;
+var hub_count: u32 = 0;
+var hub_highlight: f32 = 0;
 var switcher_rows: [128]u64 = @splat(0);
 export fn desktop_switcher_draw(_: *Server, box: c.struct_rediwm_snap, rows: [*c]const c.struct_desktop_window, count: usize, _: usize, selected: usize) bool {
     switcher_draw_count += 1;
+    drawn_offset = rows[0].switcher_offset;
     switcher_box = box;
     switcher_selection = selected;
+    for (rows[0..count]) |row| if (row.sector != null and row.sector.*.hub) {
+        hub_id = row.id;
+        hub_count = row.sector.*.members;
+        hub_highlight = row.sector.*.intensity;
+    };
     for (rows[0..count], 0..) |row, i| switcher_rows[i] = row.id;
     return true;
 }
 export fn desktop_switcher_hide(_: *Server) void {
     switcher_hide_count += 1;
 }
+export fn desktop_switcher_label_changed(_: *Server) void {}
 
 test "native visual switcher freezes MRU, pairs keys and accepts only opener modifier release" {
     const Fixture = struct {
@@ -1790,6 +2020,24 @@ test "native visual switcher freezes MRU, pairs keys and accepts only opener mod
     var host = Host.table;
     host.modifiers = Fixture.modifiers;
     host.switcher_modifiers = Fixture.held;
+    host.switcher_navigation = switcherNavigation;
+    const Ring = struct {
+        var clock: i64 = 100;
+        fn style(_: ?*anyopaque, now: [*c]i64, base: [*c]f32, accent: [*c]f32, bg: [*c]bool) callconv(.c) bool {
+            now[0] = clock;
+            base[0..4].* = @splat(0);
+            accent[0..4].* = @splat(1);
+            bg[0] = true;
+            return true;
+        }
+        fn ready(_: [*c]Server, _: ?*c.pixman_image_t) callconv(.c) bool {
+            return true;
+        }
+    };
+    host.switcher_circle = Ring.style;
+    host.switcher_sample = switcher_sample;
+    switcher_time(100, false);
+    defer switcher_time(0, false);
     host.switcher_paint = Fixture.paint;
     host.audio_key = Fixture.audio;
     host.media_key = Fixture.media;
@@ -1804,6 +2052,7 @@ test "native visual switcher freezes MRU, pairs keys and accepts only opener mod
     seat.hover = &surfaces[0];
     server.head_count = 2;
     server.heads[0].box = .{ .width = 1280, .height = 800 };
+    server.heads[1].mode.scale = c.SCALE_UNIT;
     server.heads[0].global = @ptrCast(&opaque_slot);
     server.heads[1].box = .{ .x = -1100, .width = 1100, .height = 800 };
     server.heads[1].usable = .{ .x = -1100, .y = 20, .width = 1100, .height = 780 };
@@ -1839,6 +2088,8 @@ test "native visual switcher freezes MRU, pairs keys and accepts only opener mod
     events.modifiers.?(seat, null, 2, c.SWITCHER_ALT | c.SWITCHER_CTRL, 0, 0, 0);
     shortcut = c.SHORTCUT_NEXT;
     events.key.?(seat, null, 3, 3, 15, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    // Pixman must retain the ordinary linear viewport even when circular is requested.
+    try expect(seat.switcher.circle == null);
     try expect(seat.switcher.count == 3 and seat.switcher.head == 1);
     try std.testing.expectEqual(@as(u64, 1), switcher_rows[0]);
     try std.testing.expectEqual(@as(u64, 3), switcher_rows[1]);
@@ -1874,7 +2125,44 @@ test "native visual switcher freezes MRU, pairs keys and accepts only opener mod
     events.key.?(seat, null, 13, 13, 15, c.WL_KEYBOARD_KEY_STATE_PRESSED);
     events.key.?(seat, null, 14, 14, 15, c.WL_KEYBOARD_KEY_STATE_RELEASED);
     shortcut = c.SHORTCUT_NONE;
+    // Remapped arrows change only the frozen choice. The physical
+    // Left position is now inert and every release stays with the shell.
+    const before_nav = switcher_selection;
+    const start_x: i32 = @intCast(before_nav * 244);
+    const previous_x: i32 = @intCast(((before_nav + 2) % 3) * 244);
+    try expect(drawn_offset == start_x and server.switcher_tick == null);
+    var middle: i32 = 0;
+    for ([_]u32{ 105, 30, 31 }) |code| {
+        events.key.?(seat, null, 15, 15, code, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+        try expect(switcher_selection == (if (code == 30) (before_nav + 2) % 3 else before_nav));
+        try expect(seat.focus == &surfaces[2] and seat.keys.size == 0);
+        if (code == 30) {
+            try expect(drawn_offset == start_x and server.switcher_tick != null);
+            const draws = switcher_draw_count;
+            try expect(!server.switcher_tick.?(seat) and switcher_draw_count == draws);
+            switcher_time(150, false);
+            try expect(server.switcher_tick.?(seat));
+            middle = drawn_offset;
+            try expect(middle > @min(previous_x, start_x) and middle < @max(previous_x, start_x) and seat.switcher.offset == middle);
+        } else if (code == 31) {
+            try expect(drawn_offset == middle and server.switcher_tick != null);
+            switcher_time(2150, false);
+            try expect(server.switcher_tick.?(seat));
+            try expect(drawn_offset == start_x and server.switcher_tick == null);
+            switcher_time(2150, true);
+        }
+        events.key.?(seat, null, 15, 15, code, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+        for (seat.switcher_keys) |word| try expect(word == 0);
+    }
+    events.key.?(seat, null, 15, 15, 30, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 15, 15, 30, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(drawn_offset == previous_x and server.switcher_tick == null);
+    switcher_time(2200, false);
+    events.key.?(seat, null, 15, 15, 31, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 15, 15, 31, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(server.switcher_tick != null);
     events.key.?(seat, null, 15, 15, 1, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    try expect(server.switcher_tick == null);
     events.key.?(seat, null, 16, 16, 1, c.WL_KEYBOARD_KEY_STATE_RELEASED);
     try expect(seat.switcher.count == 0 and seat.selected == &surfaces[2]);
     shortcut = c.SHORTCUT_NEXT;
@@ -1910,7 +2198,10 @@ test "native visual switcher freezes MRU, pairs keys and accepts only opener mod
         events.key.?(seat, null, 26, 26, 15, c.WL_KEYBOARD_KEY_STATE_RELEASED);
         try expect(seat.switcher.count == 3);
         const row = std.mem.indexOfScalar(u64, switcher_rows[0..3], surfaces[target].map_id) orelse return error.MissingPaintedCard;
-        seat.x = c.wl_fixed_from_int(switcher_box.x + 16 + @as(i32, @intCast(row)) * 244 + 20);
+        const left = @divTrunc(switcher_box.width - 224, 2) + (@as(i32, @intCast(row)) - @as(i32, @intCast(switcher_selection))) * 244;
+        const sample = @max(16, left) + 20;
+        try expect(sample < left + 224 and sample < switcher_box.width - 16);
+        seat.x = c.wl_fixed_from_int(switcher_box.x + sample);
         seat.y = c.wl_fixed_from_int(switcher_box.y + 28 + 20);
         c.seat_button(seat, null, 23, 23, 272, c.WL_POINTER_BUTTON_STATE_PRESSED);
         try expect(seat.switcher.count == 0 and seat.switcher_pointer_grab and seat.hover == null and seat.selected == &surfaces[target] and seat.press_serial == 0);
@@ -1976,6 +2267,215 @@ test "native visual switcher freezes MRU, pairs keys and accepts only opener mod
     try expect(seat.keys.size == 0 and seat.switcher_keys[0] == 0);
     events.modifiers.?(seat, null, 40, c.SWITCHER_ALT, 0, 0, 0);
 
+    // Start a new MRU gesture, group two windows and pick from the
+    // exact negative-origin snapshot, without resampling the input clock.
+    const old0 = surfaces[0].app_id;
+    constrained = false;
+    const old2 = surfaces[2].app_id;
+    surfaces[0].app_id = @constCast("editor");
+    surfaces[2].app_id = @constCast("editor");
+    surfaces[2].focus_order = 100;
+    surfaces[0].focus_order = 90;
+    surfaces[1].focus_order = 80;
+    server.graphics = @ptrCast(&opaque_slot);
+    // Present through a test sink. A rejected row cannot replace the last
+    // complete hit snapshot or reopen on a later Tab, and a staged one takes
+    // no pointer before its frame is published.
+    const Row = struct {
+        var now: i64 = 100;
+        var reject = false;
+        var snapshot: c.struct_native_card_row = .{};
+        fn style(_: ?*anyopaque, time: [*c]i64, _: [*c]f32, _: [*c]f32, accent: [*c]f32, _: [*c]f32) callconv(.c) bool {
+            time[0] = now;
+            accent[0..4].* = @splat(1);
+            return true;
+        }
+        fn present(_: [*c]Server, row: [*c]const c.struct_native_card_row) callconv(.c) bool {
+            if (reject) return false;
+            snapshot = row.*;
+            return true;
+        }
+    };
+    host.switcher_flow = Row.style;
+    server.switcher_row = Row.present;
+    seat.inside = true;
+    seat.x = c.wl_fixed_from_int(-550);
+    seat.y = c.wl_fixed_from_int(400);
+    shortcut = c.SHORTCUT_NEXT;
+    events.key.?(seat, null, 40, 40, 15, 1);
+    events.key.?(seat, null, 40, 40, 15, 0);
+    try expect(seat.switcher.flow != null and Row.snapshot.selected == 1);
+    Row.now += 2000;
+    if (server.switcher_tick) |tick| try expect(tick(seat));
+    try expect(Row.snapshot.used == 3 and Row.snapshot.order[2] == 1 and Row.snapshot.ids[1] == surfaces[0].map_id);
+    Row.reject = true;
+    events.key.?(seat, null, 40, 40, 15, 1);
+    events.key.?(seat, null, 40, 40, 15, 0);
+    try expect(seat.switcher.flow == null and switcher_selection == 2 and seat.switcher.count == 3);
+    shortcut = c.SHORTCUT_NONE;
+    events.key.?(seat, null, 40, 40, 1, 1);
+    events.key.?(seat, null, 40, 40, 1, 0);
+    Row.reject = false;
+    shortcut = c.SHORTCUT_NEXT;
+    events.key.?(seat, null, 40, 40, 15, 1);
+    events.key.?(seat, null, 40, 40, 15, 0);
+    Row.now += 2000;
+    if (server.switcher_tick) |tick| try expect(tick(seat));
+    const original = Row.snapshot.cards[1];
+    seat.x = c.wl_fixed_from_double((original.left + original.right) / 2);
+    seat.y = c.wl_fixed_from_double((original.left_top + original.left_bottom) / 2);
+    c.seat_button(seat, null, 40, 40, 272, 1);
+    try expect(seat.switcher.flow == null and seat.switcher.count == 0 and seat.selected == &surfaces[2]);
+    try expect(server.switcher_frame == null and server.switcher_refresh == null and server.switcher_lost == null);
+    c.seat_button(seat, null, 40, 40, 272, 0);
+
+    // The same place takes its window once the frame is out. A later frame
+    // that is only staged leaves the published places alone.
+    surfaces[2].focus_order = 100;
+    surfaces[0].focus_order = 90;
+    surfaces[1].focus_order = 80;
+    seat.x = c.wl_fixed_from_int(-550);
+    seat.y = c.wl_fixed_from_int(400);
+    events.key.?(seat, null, 40, 40, 15, 1);
+    events.key.?(seat, null, 40, 40, 15, 0);
+    Row.now += 2000;
+    if (server.switcher_tick) |tick| try expect(tick(seat));
+    const rowFrame = server.switcher_frame.?;
+    const row_head = seat.switcher.head;
+    rowFrame(seat, c.ROW_DRAWN, 0);
+    rowFrame(seat, c.ROW_SUBMITTED, row_head);
+    rowFrame(seat, c.ROW_SHOWN, row_head);
+    try expect(std.meta.eql(original, Row.snapshot.cards[1]));
+    events.key.?(seat, null, 40, 40, 15, 1);
+    events.key.?(seat, null, 40, 40, 15, 0);
+    Row.now += 2000;
+    if (server.switcher_tick) |tick| try expect(tick(seat));
+    try expect(!std.meta.eql(original, Row.snapshot.cards[1]));
+    // Drawn but not submitted while the earlier frame flips, then submitted
+    // but not flipped, except on another display: still the row on show.
+    rowFrame(seat, c.ROW_DRAWN, 0);
+    rowFrame(seat, c.ROW_SHOWN, row_head);
+    rowFrame(seat, c.ROW_SUBMITTED, row_head);
+    rowFrame(seat, c.ROW_SHOWN, 1 - row_head);
+    seat.x = c.wl_fixed_from_double((original.left + original.right) / 2);
+    seat.y = c.wl_fixed_from_double((original.left_top + original.left_bottom) / 2);
+    c.seat_button(seat, null, 40, 40, 272, 1);
+    try expect(seat.switcher.flow == null and seat.switcher.count == 0 and seat.switcher_pointer_grab and seat.selected == &surfaces[0]);
+    c.seat_button(seat, null, 40, 40, 272, 0);
+    try expect(!seat.switcher_pointer_grab and seat.keys.size == 0);
+    host.switcher_flow = null;
+    server.switcher_row = null;
+    try expect(c.seat_focus_window_id(seat, surfaces[2].map_id) == 1);
+    c.seat_motion(seat, null, 40, c.wl_fixed_from_int(-550), c.wl_fixed_from_int(400));
+    surfaces[2].focus_order = 100;
+    surfaces[0].focus_order = 90;
+    surfaces[1].focus_order = 80;
+    server.polar_ready = Ring.ready;
+    seat.inside = true;
+    seat.x = c.wl_fixed_from_int(-550);
+    seat.y = c.wl_fixed_from_int(400);
+    shortcut = c.SHORTCUT_NEXT;
+    events.key.?(seat, null, 40, 40, 15, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 40, 40, 15, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(seat.switcher.circle != null and switcher_selection == 2 and switcher_box.x < 0);
+    shortcut = c.SHORTCUT_NONE;
+    events.key.?(seat, null, 40, 40, 30, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 40, 40, 30, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(switcher_selection == 2);
+    shortcut = c.SHORTCUT_NEXT;
+    events.key.?(seat, null, 40, 40, 15, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 40, 40, 15, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(switcher_selection == 0);
+    shortcut = c.SHORTCUT_NONE;
+    for ([_]u32{ 41, 108 }, 0..) |key, i| {
+        events.key.?(seat, null, 40, 40, key, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+        events.key.?(seat, null, 40, 40, key, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+        try expect(switcher_selection == 1 - i);
+    }
+    shortcut = c.SHORTCUT_NEXT;
+    events.key.?(seat, null, 40, 40, 15, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 40, 40, 15, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(switcher_selection == 2);
+    Ring.clock = 3000;
+    if (server.switcher_tick) |tick| try expect(tick(seat));
+    try expect(server.switcher_tick == null);
+    c.seat_motion(seat, null, 40, c.wl_fixed_from_int(-550), c.wl_fixed_from_int(switcher_box.y + 600));
+    try expect(server.switcher_tick != null);
+    _ = server.switcher_tick.?(seat);
+    Ring.clock = 4500;
+    if (server.switcher_tick) |tick| _ = tick(seat);
+    try expect(hub_id == surfaces[2].map_id and hub_count == 2 and hub_highlight == 1 and switcher_selection == 2);
+    try expect(server.switcher_tick == null);
+    const before_icon = switcher_draw_count;
+    c.desktop_switcher_icon_ready(&server);
+    try expect(server.switcher_tick != null and server.switcher_tick.?(seat));
+    try expect(server.switcher_tick == null and switcher_draw_count == before_icon + 1);
+    // A stale child at the selected sector cannot redirect a press.
+    seat.x = c.wl_fixed_from_int(switcher_box.x + 360);
+    seat.y = c.wl_fixed_from_int(switcher_box.y + 120);
+    seat.switcher.circle_stale = true;
+    c.seat_button(seat, null, 40, 40, 272, c.WL_POINTER_BUTTON_STATE_PRESSED);
+    c.seat_button(seat, null, 40, 40, 272, c.WL_POINTER_BUTTON_STATE_RELEASED);
+    try expect(seat.selected == &surfaces[2] and seat.switcher.circle == null and server.switcher_fallback == null);
+    events.key.?(seat, null, 40, 40, 15, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 40, 40, 15, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(server.switcher_fallback.?(seat));
+    try expect(seat.switcher.circle == null and switcher_selection == 2 and switcher_box.height == 284);
+    shortcut = c.SHORTCUT_NONE;
+    events.key.?(seat, null, 40, 40, 1, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 40, 40, 1, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    // With a fresh lease the identical press must actually activate the other app.
+    shortcut = c.SHORTCUT_NEXT;
+    seat.inside = true;
+    events.key.?(seat, null, 40, 40, 15, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 40, 40, 15, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    Ring.clock = 6000;
+    if (server.switcher_tick) |tick| try expect(tick(seat));
+    c.seat_button(seat, null, 40, 40, 272, c.WL_POINTER_BUTTON_STATE_PRESSED);
+    c.seat_button(seat, null, 40, 40, 272, c.WL_POINTER_BUTTON_STATE_RELEASED);
+    try expect(seat.selected == &surfaces[1] and seat.switcher.circle != null and server.switcher_tick != null);
+    const before_close = switcher_hide_count;
+    c.seat_motion(seat, null, 40, c.wl_fixed_from_int(-550), c.wl_fixed_from_int(switcher_box.y + 600));
+    Ring.clock += 16;
+    try expect(server.switcher_tick.?(seat) and switcher_hide_count == before_close and hub_id == surfaces[1].map_id);
+    c.seat_button(seat, null, 40, 40, 272, c.WL_POINTER_BUTTON_STATE_PRESSED);
+    c.seat_button(seat, null, 40, 40, 272, c.WL_POINTER_BUTTON_STATE_RELEASED);
+    try expect(seat.selected == &surfaces[1] and seat.switcher.circle != null);
+    Ring.clock += 3000;
+    try expect(server.switcher_tick.?(seat));
+    try expect(switcher_hide_count == before_close + 1 and seat.switcher.circle == null and server.switcher_tick == null);
+    // A disappearing member while collapsing retires without waiting for time.
+    seat.inside = true;
+    shortcut = c.SHORTCUT_NEXT;
+    events.key.?(seat, null, 40, 40, 15, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 40, 40, 15, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    Ring.clock += 3000;
+    if (server.switcher_tick) |tick| _ = tick(seat);
+    shortcut = c.SHORTCUT_NONE;
+    events.key.?(seat, null, 40, 40, 1, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 40, 40, 1, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(seat.switcher.circle != null and server.switcher_tick != null);
+    const lost_id = surfaces[0].map_id;
+    surfaces[0].map_id = 0;
+    server.sync_focus.?(seat);
+    try expect(seat.switcher.circle == null and server.switcher_tick == null);
+    surfaces[0].map_id = lost_id;
+    c.desktop_switcher_icon_ready(&server);
+    try expect(server.switcher_tick == null);
+    switcher_time(Ring.clock, true);
+    shortcut = c.SHORTCUT_NEXT;
+    events.key.?(seat, null, 40, 40, 15, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 40, 40, 15, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(seat.switcher.circle != null and server.switcher_tick == null);
+    shortcut = c.SHORTCUT_NONE;
+    events.key.?(seat, null, 40, 40, 1, c.WL_KEYBOARD_KEY_STATE_PRESSED);
+    events.key.?(seat, null, 40, 40, 1, c.WL_KEYBOARD_KEY_STATE_RELEASED);
+    try expect(seat.switcher.circle == null and server.switcher_tick == null);
+    switcher_time(Ring.clock, false);
+    surfaces[0].app_id = old0;
+    surfaces[2].app_id = old2;
+    server.polar_ready = null;
+    server.graphics = null;
     // The existing lock reset retires the visible leaf and key ownership.
     shortcut = c.SHORTCUT_NEXT;
     events.key.?(seat, null, 41, 41, 15, c.WL_KEYBOARD_KEY_STATE_PRESSED);
@@ -2364,6 +2864,10 @@ test "launcher snapshots stable owner roots across workspaces and only activates
     try expect(!c.desktop_launcher_band_action(&server, different, app, app.len, revision, bottom));
     try expect(!seat.notification_dispatch);
     try expect(surfaces[0].minimized);
+    // Closing answers to the same row, identity and revision.
+    try expect(!c.desktop_launcher_command(&server, second, app, app.len, revision - 1, false, c.LAUNCHER_CLOSE));
+    try expect(!c.desktop_launcher_command(&server, different, app, app.len, revision, false, c.LAUNCHER_MOVE_HERE));
+    try expect(!c.desktop_launcher_command(&server, second, app, app.len, revision, true, c.LAUNCHER_CLOSE));
     try expect(!c.desktop_launcher_activate(&server, second, app, app.len, revision - 1, false));
     try expect(!c.desktop_launcher_activate(&server, different, app, app.len, revision, false));
     try expect(!c.desktop_launcher_activate(&server, surfaces[5].map_id, app, app.len, revision, false));
@@ -2894,6 +3398,8 @@ test "Super+left moves the selected floating client without exposing the press s
     seat.hover = &surfaces[0];
     seat.x = 10 * 256;
     seat.y = 10 * 256;
+    seat.inhibited = true; // A playing video only holds off idle.
+    defer seat.inhibited = false;
     c.seat_button(seat, null, 1, 1, 0x110, c.WL_POINTER_BUTTON_STATE_PRESSED);
     try expect(seat.band_buttons and seat.buttons == 1 and seat.press_serial == 0 and seat.grab.target == &surfaces[0]);
     c.seat_motion(seat, null, 2, 30 * 256, 40 * 256);
@@ -2904,11 +3410,11 @@ test "Super+left moves the selected floating client without exposing the press s
     try expect(!seat.band_buttons and seat.buttons == 0 and seat.grab.target == null);
 
     seat.hover = &surfaces[0];
-    seat.inhibited = true;
+    seat.shortcuts_active = seat; // Super is the client's.
     c.seat_button(seat, null, 4, 4, 0x110, c.WL_POINTER_BUTTON_STATE_PRESSED);
     try expect(!seat.band_buttons and seat.grab.target == null);
     c.seat_button(seat, null, 5, 5, 0x110, c.WL_POINTER_BUTTON_STATE_RELEASED);
-    seat.inhibited = false;
+    seat.shortcuts_active = null;
 }
 
 test "client title drag requires the actual first button serial and moves its own window" {
@@ -3014,6 +3520,60 @@ test "top floating reach retires the lower cursor but not its keyboard focus" {
     try std.testing.expectEqualDeep([2]usize{ 0, 0 }, RimProbe.remembered);
 }
 
+test "first taskbar middle press closes only the current chip and consumes release" {
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    seat.active = true;
+    seat.inside = true;
+    seat.keymap = 0;
+    defer seat.keymap = -1;
+    popup = null;
+    exclusive = null;
+    modal = null;
+    under = null;
+    panel = true;
+    defer panel = false;
+    menu = false;
+    defer panel_id = 0;
+    surfaces[1].owner = null;
+    seat.selected = &surfaces[1];
+    server.sync_focus.?(seat);
+    const focus_before = seat.focus;
+    const selected_before = seat.selected;
+    const before = calls.count(.window_close);
+    const raises = calls.count(.window_raise);
+    const minimizes = calls.count(.window_minimize);
+    panel_id = surfaces[0].map_id;
+    c.seat_button(seat, null, 0, 1, 0x112, 1);
+    try expect(calls.count(.window_close) == before + 1 and last_closed_index == 0);
+    try expect(seat.panel_grab and seat.buttons == 1);
+    try expect(seat.focus == focus_before and seat.selected == selected_before);
+    try expect(calls.count(.window_raise) == raises and calls.count(.window_minimize) == minimizes);
+    // The button's release belongs to the panel even if its chip disappears
+    // or a different chip is now under the pointer.
+    panel_id = surfaces[1].map_id;
+    c.seat_button(seat, null, 0, 2, 0x112, 0);
+    try expect(calls.count(.window_close) == before + 1 and seat.buttons == 0 and !seat.panel_grab);
+    // A chord cannot close a second chip; a stale or modal-blocked id
+    // cannot bypass the existing menu's close policy either.
+    panel_id = 0;
+    c.seat_button(seat, null, 0, 3, 0x111, 1);
+    panel_id = surfaces[0].map_id;
+    c.seat_button(seat, null, 0, 4, 0x112, 1);
+    c.seat_button(seat, null, 0, 5, 0x111, 0);
+    c.seat_button(seat, null, 0, 6, 0x112, 0);
+    try expect(calls.count(.window_close) == before + 1 and seat.buttons == 0);
+    panel_id = 999;
+    c.seat_button(seat, null, 0, 7, 0x112, 1);
+    c.seat_button(seat, null, 0, 8, 0x112, 0);
+    panel_id = surfaces[0].map_id;
+    modal = 1;
+    c.seat_button(seat, null, 0, 9, 0x112, 1);
+    c.seat_button(seat, null, 0, 10, 0x112, 0);
+    modal = null;
+    try expect(calls.count(.window_close) == before + 1 and seat.buttons == 0);
+}
+
 test "physical panel completion alone holds a scoped notification action grant" {
     const seat = try setup();
     defer c.seat_finish(seat);
@@ -3091,6 +3651,7 @@ test "wire receipt distinguishes normal Alt release handoff from early switcher 
     var host = Host.table;
     host.modifiers = Fixture.modifiers;
     host.switcher_modifiers = Fixture.held;
+    host.switcher_navigation = switcherNavigation;
     host.switcher_paint = Fixture.paint;
     server.desktop_input = &host;
     seat.active = true;

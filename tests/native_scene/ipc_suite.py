@@ -75,10 +75,10 @@ class FixtureProcess(subprocess.Popen):
 
 
 def spawn(tmp, env, log, *, scale, outputs, renderer, binary=None, start_new_session=False, session_bus=None):
-    # Only the actual Pixman native build is supported in this first adapter.
-    # Do not impersonate a GLES2 or Vulkan run.
-    if renderer != "pixman":
-        raise ValueError("Clint IPC fixture currently requires REDIWM_TEST_RENDERER=pixman")
+    # The binary decides; a test for GLES also asserts the renderer that runs.
+    # Do not impersonate a Vulkan run.
+    if renderer not in ("pixman", "gles2"):
+        raise ValueError("Clint IPC fixture currently requires REDIWM_TEST_RENDERER=pixman or gles2")
     if binary is not None:
         binary = Path(binary)
         if binary.name != "rediwm-native-desktop":
@@ -95,6 +95,8 @@ def spawn(tmp, env, log, *, scale, outputs, renderer, binary=None, start_new_ses
     config.write_text(prepare_config(config.read_text(), scale, outputs,
                                      env.get("REDIWM_IPC_AUTOMATION") in ("1", "true")))
     env = dict(env)
+    # Never the host's: a test that wants one brings its own.
+    env.setdefault("DBUS_SYSTEM_BUS_ADDRESS", f"unix:path={tmp}/no-system-bus")
     env["DBUS_SESSION_BUS_ADDRESS"] = session_bus or f"unix:path={tmp}/no-session-bus"
     # Keep caller-selected XDG data/config/cache paths for fixture-specific
     # content, but never let inherited host paths become session state.
@@ -127,7 +129,7 @@ def spawn(tmp, env, log, *, scale, outputs, renderer, binary=None, start_new_ses
         storage.truncate(4 * (8 << 20))
         driver = compile_driver(tmp)
         env.update(XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY="native-ipc-suite",
-                   LD_PRELOAD=str(driver), LIBSEAT_BACKEND="fixture",
+                   LD_PRELOAD=" ".join([str(driver), env.get("REDIWM_TEST_PRELOAD", "")]).strip(), LIBSEAT_BACKEND="fixture",
                    REDIWM_TEST_KMS_CASE="ipc-suite", REDIWM_TEST_IPC_OUTPUTS=outputs,
                    REDIWM_TEST_SCANOUT_FD=str(storage.fileno()),
                    REDIWM_TEST_DRM_FD=str(device.fileno()),
@@ -139,10 +141,16 @@ def spawn(tmp, env, log, *, scale, outputs, renderer, binary=None, start_new_ses
                notifications.fileno(), events.fileno())
         from native_scene.settings_app import Displays
         flips = Displays(control)
-        process = FixtureProcess([binary, "--seat-card", "/dev/dri/fixture-only", "native-ipc-suite"],
+        # The X server is a choice of the command line, not of the config alone.
+        x11 = ["--xwayland"] if env.pop("REDIWM_TEST_CLINT_XWAYLAND", "") else []
+        process = FixtureProcess([binary, *x11, "--seat-card", "/dev/dri/fixture-only", "native-ipc-suite"],
                                  env=env, pass_fds=fds, stdout=log, stderr=log,
                                  start_new_session=start_new_session)
         process.fixture = stack
+        process.input_events = source
+        # One digit: how many displays are connected from now on.
+        process.monitor = monitor
+        process.flips = flips
         for child in (device, notifications, events, broker):
             child.close()
         # The actual seat owns the test keyboard and pointer, rather than

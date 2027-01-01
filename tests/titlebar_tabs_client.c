@@ -261,6 +261,8 @@ static void command(char *line) {
     assert(first->count);
     first->selected = first->tabs[0].id;
     publish_window(first);
+  } else if (!strcmp(line, "cycle-shortcut")) {
+    rediwm_titlebar_tabs_v1_set_cycle_shortcut(first->strip, 1);
   } else if (strcmp(line, "sync")) {
     fprintf(stderr, "Unknown command: %s\n", line);
     abort();

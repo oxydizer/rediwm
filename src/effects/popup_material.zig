@@ -89,6 +89,12 @@ pub fn look(settings: Settings, motion_allowed: bool) Look {
     };
 }
 
+/// The window menu's material, whatever the popups' setting.
+pub const window_menu = look(.{ .enabled = true, .preset = .frosted, .intensity = 1, .animated = false }, false);
+
+/// `GLASS_PANEL`'s saturation in `glass.c`, for a renderer without it.
+pub const blur_saturation: f32 = 1.6;
+
 /// The material a popup shows, or null for its own solid background (the
 /// theme's, or the projection's one opacity on a projected surface). Smoke
 /// exists only as a material: with popup background effects off there is

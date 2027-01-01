@@ -45,6 +45,7 @@ const ParseState = struct {
     seen_keybinds: bool = false,
     seen_workspace_keybinds: bool = false,
     seen_frame_radius: bool = false,
+    seen_chrome_height: bool = false,
     autostart_list: std.ArrayListUnmanaged([]const u8) = .empty,
     bind_list: std.ArrayListUnmanaged(Keybind) = .empty,
     workspace_binds: std.ArrayListUnmanaged(Keybind) = .empty,
@@ -74,6 +75,7 @@ const ParseState = struct {
                     cfg.theme_base = try cfg.arena.allocator().dupe(u8, id);
                     return;
                 }
+                if (std.mem.eql(u8, key, "chrome_height")) state.seen_chrome_height = true;
                 theme_mod.applyKey(cfg.arena.allocator(), &cfg.theme, key, value) catch |err| {
                     fail(path, line_no, "invalid theme field '{s}': {s}", .{ key, @errorName(err) });
                     return error.InvalidConfig;
@@ -331,6 +333,7 @@ const ParseState = struct {
             cfg.compositor.camera_zoom_min = 1 / @as(f32, @floatFromInt(@max(cfg.compositor.canvas_columns, cfg.compositor.canvas_rows)));
         }
         finishCompositor(cfg);
+        loader.applyChromeHeightDefault(cfg, false, state.seen_chrome_height);
         // An explicit [animations.camera_desktop] table wins over the settings value.
         if (std.meta.eql(state.target_flags[@backingInt(anim.Target.camera_desktop)], anim_cfg.TargetFlags{})) {
             cfg.animations.targets[@backingInt(anim.Target.camera_desktop)].curve = anim.desktopSwitchCurve(cfg.compositor.desktop_switch_ms);

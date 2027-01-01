@@ -90,6 +90,7 @@ pub fn create(
         .header_icon = @import("../client_header_icon.zig").Icon.init(setup.io, setup.environ, "rediwm-files"),
         .csd_trace_budget = if (setup.environ.getPosix("REDIWM_FILES_CSD_TRACE")) |value| if (std.mem.eql(u8, value, "1")) 24 else 0 else 0,
     };
+    errdefer self.momentum.deinit();
     self.ime = .{ .app = &self.app };
     self.app.reaper = setup.reaper;
     self.app.thumbs = setup.thumbs;
@@ -236,6 +237,7 @@ pub fn step(self: *Client) !void {
     self.app.stepLayout(app_mod.nowMs());
     self.app.terminalStep(app_mod.nowMs());
     self.app.terminalFinishClose(app_mod.nowMs());
+    self.momentum.step(self);
     self.ime.sync(self.titlebarHeight());
     self.app.stepHover(app_mod.nowMs());
     self.app.stepTransferHoverPriority(app_mod.nowMs());
@@ -318,6 +320,7 @@ pub fn pollDrain(self: *Client, fds: *const [poll_slots]c.struct_pollfd) void {
 
 /// Takes the window down and frees it.
 pub fn destroy(self: *Client) void {
+    self.momentum.deinit();
     self.app.folder_dwell.clear(self.app.allocator);
     // Every object bound here has a listener that points at this window. The
     // connection outlives it, so each one goes first, or the next event for it

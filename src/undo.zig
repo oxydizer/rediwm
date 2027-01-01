@@ -20,6 +20,8 @@ pub const LayoutSnapshot = struct {
         id: u8,
         layout: ?@import("config").workspace_layout.Layout,
         tree: @import("auto_layout.zig").Tree,
+        /// The display of `tree`, where a workspace has one for each (Clint).
+        output: u64 = 0,
         strip: @import("scroll_layout.zig").Strip = .{},
     };
     pub const Window = struct {
@@ -27,6 +29,8 @@ pub const LayoutSnapshot = struct {
         order: u64,
         key: @import("auto_layout.zig").Key,
         workspace: u8,
+        /// As `Workspace.output`: the display that has the window's tile.
+        output: u64 = 0,
         floating: bool,
         floating_override: ?bool,
         pane_transfer: bool = false,

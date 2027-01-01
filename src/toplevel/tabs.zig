@@ -49,7 +49,7 @@ pub fn tabStrip(toplevel: *Toplevel, storage: ?*[max_tabs]chrome_tabs.Tab) chrom
 /// published as selected.
 fn fillTabs(toplevel: *Toplevel, storage: *[max_tabs]chrome_tabs.Tab, strip: *chrome_tabs.Strip) usize {
     if (toplevel.tab_group) |group| return fillGroup(group, toplevel, storage, strip);
-    if (toplevel.titlebar_tabs) |published| if (published.active()) return published.fill(storage, strip);
+    if (toplevel.titlebar_tabs) |published| if (published.active()) return published.tabs.fill(storage, strip);
     strip.tabs = storage[0..0];
     return 0;
 }
@@ -63,7 +63,7 @@ fn fillGroup(group: *TabGroup, shown: *Toplevel, storage: *[max_tabs]chrome_tabs
     for (group.members.items, 0..) |member, slot| {
         const published = member.titlebar_tabs orelse continue;
         if (!published.active()) continue;
-        const filled = published.fillMember(storage[count..], @intCast(slot), member == shown);
+        const filled = published.tabs.fillMember(storage[count..], @intCast(slot), member == shown);
         if (filled.count == 0) continue;
         if (member == shown) selected = count + filled.selected;
         group.segments[segments] = .{ .start = count, .len = filled.count, .owner = published.clientKey() };
@@ -74,7 +74,7 @@ fn fillGroup(group: *TabGroup, shown: *Toplevel, storage: *[max_tabs]chrome_tabs
     strip.tabs = storage[0..count];
     strip.segments = group.segments[0..segments];
     strip.segment_icons = segmentIcons(group, shown, segments);
-    strip.leading = if (shown.titlebar_tabs) |published| published.leading else false;
+    strip.leading = if (shown.titlebar_tabs) |published| published.tabs.leading else false;
     return selected;
 }
 
@@ -108,7 +108,7 @@ pub const TabOwner = struct { toplevel: *Toplevel, published: *TitlebarTabs, id:
 /// another window's tab group, or out of its own (`tabDetach`). The compositor
 /// does that alone, so the client need not be detachable.
 pub fn draggedWholeWindow(owner: TabOwner) bool {
-    return owner.published.items.items.len == 1;
+    return owner.published.tabs.items.items.len == 1;
 }
 
 /// Who owns strip tab `id`; null for a tab that is gone.
@@ -192,7 +192,7 @@ pub fn tabCycleLeavesSegment(toplevel: *Toplevel, forward: bool) bool {
     const group = toplevel.tab_group orelse return false;
     if (group.members.items.len < 2) return false;
     const published = toplevel.titlebar_tabs orelse return false;
-    const items = published.items.items;
+    const items = published.tabs.items.items;
     if (items.len == 0) return true;
     return group_policy.leavesSegment(items, forward, published.selectedId());
 }

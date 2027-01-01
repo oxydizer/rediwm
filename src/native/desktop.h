@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-enum desktop_shortcut { SHORTCUT_NONE, SHORTCUT_NEXT, SHORTCUT_PREVIOUS, SHORTCUT_CLOSE, SHORTCUT_LOCK, SHORTCUT_EMOJI, SHORTCUT_SCREENSHOT_OUTPUT, SHORTCUT_SCREENSHOT_REGION, SHORTCUT_RECORD_SCREEN, SHORTCUT_NOOP, SHORTCUT_START, SHORTCUT_POWER, SHORTCUT_MAXIMIZE, SHORTCUT_FULLSCREEN, SHORTCUT_TILE_LEFT, SHORTCUT_TILE_RIGHT, SHORTCUT_TILE_UP, SHORTCUT_TILE_DOWN, SHORTCUT_FOCUS_LEFT, SHORTCUT_FOCUS_RIGHT, SHORTCUT_FOCUS_UP, SHORTCUT_FOCUS_DOWN, SHORTCUT_SPAWN, SHORTCUT_CUSTOM_COMMAND, SHORTCUT_MONITOR, SHORTCUT_WORKSPACE_NEXT, SHORTCUT_WORKSPACE_PREV, SHORTCUT_LAYOUT_MODE, SHORTCUT_LAYOUT_FLOAT, SHORTCUT_LAYOUT_WORKSPACE, SHORTCUT_LAYOUT_ROTATE, SHORTCUT_LAYOUT_SWAP_LEFT, SHORTCUT_LAYOUT_SWAP_RIGHT, SHORTCUT_LAYOUT_SWAP_UP, SHORTCUT_LAYOUT_SWAP_DOWN, SHORTCUT_LAYOUT_RESIZE_LEFT, SHORTCUT_LAYOUT_RESIZE_RIGHT, SHORTCUT_LAYOUT_RESIZE_UP, SHORTCUT_LAYOUT_RESIZE_DOWN, SHORTCUT_OPEN_LAUNCHER, SHORTCUT_OPEN_START, SHORTCUT_WORKSPACE_SELECT_BASE = 1000, SHORTCUT_WORKSPACE_MOVE_BASE = 1100 };
+enum desktop_shortcut { SHORTCUT_NONE, SHORTCUT_NEXT, SHORTCUT_PREVIOUS, SHORTCUT_CLOSE, SHORTCUT_LOCK, SHORTCUT_EMOJI, SHORTCUT_SCREENSHOT_OUTPUT, SHORTCUT_SCREENSHOT_REGION, SHORTCUT_RECORD_SCREEN, SHORTCUT_NOOP, SHORTCUT_START, SHORTCUT_POWER, SHORTCUT_MAXIMIZE, SHORTCUT_FULLSCREEN, SHORTCUT_TILE_LEFT, SHORTCUT_TILE_RIGHT, SHORTCUT_TILE_UP, SHORTCUT_TILE_DOWN, SHORTCUT_FOCUS_LEFT, SHORTCUT_FOCUS_RIGHT, SHORTCUT_FOCUS_UP, SHORTCUT_FOCUS_DOWN, SHORTCUT_SPAWN, SHORTCUT_CUSTOM_COMMAND, SHORTCUT_MONITOR, SHORTCUT_WORKSPACE_NEXT, SHORTCUT_WORKSPACE_PREV, SHORTCUT_LAYOUT_MODE, SHORTCUT_LAYOUT_FLOAT, SHORTCUT_LAYOUT_WORKSPACE, SHORTCUT_LAYOUT_ROTATE, SHORTCUT_LAYOUT_SWAP_LEFT, SHORTCUT_LAYOUT_SWAP_RIGHT, SHORTCUT_LAYOUT_SWAP_UP, SHORTCUT_LAYOUT_SWAP_DOWN, SHORTCUT_LAYOUT_RESIZE_LEFT, SHORTCUT_LAYOUT_RESIZE_RIGHT, SHORTCUT_LAYOUT_RESIZE_UP, SHORTCUT_LAYOUT_RESIZE_DOWN, SHORTCUT_OPEN_LAUNCHER, SHORTCUT_OPEN_START, SHORTCUT_ALWAYS_FLOAT_APP, SHORTCUT_ALWAYS_TILE_APP, SHORTCUT_FORGET_APP, SHORTCUT_TAB_NEXT, SHORTCUT_TAB_PREVIOUS, SHORTCUT_LAYOUT_CONSUME_LEFT, SHORTCUT_LAYOUT_CONSUME_RIGHT, SHORTCUT_LAYOUT_CYCLE_WIDTH, SHORTCUT_RESTORE, SHORTCUT_SHOW_DESKTOP, SHORTCUT_WORKSPACE_SELECT_BASE = 1000, SHORTCUT_WORKSPACE_MOVE_BASE = 1100 };
 
 /* Trusted shell plain-text field, never a password entry. Coordinates
  * are local to the full desktop or the primary output's panel. */
@@ -15,6 +15,9 @@ struct desktop_ime_field {
 };
 struct emoji_target { uint64_t map_id, generation; bool terminal, desktop; };
 
+/* The scene below a surface, blurred within its rounded box. Sigma 0: none. */
+struct native_backdrop { float sigma, saturation, radius; };
+
 struct panel_box {
   int x, y, width, height;
   int menu_x, menu_y, menu_width, menu_height;
@@ -24,8 +27,11 @@ struct panel_box {
   bool menu_retained; /* closing: the last picture moves, nothing is painted */
   int tip_x, tip_y, tip_width, tip_height; /* Start's pointer, over the menu's edge */
   bool repaint_probe; /* input: provenance enabled */
+  bool backdrops; /* input: the renderer can blur what is below the menu */
+  struct native_backdrop menu_backdrop;
+  float desktop_gone; /* how far the windows are gone for a peek at the desktop */
   uint32_t repaint_detail; /* opt-in panel-step provenance */
-  bool menu_physical_raster; /* opt-in Start/launcher and notifications; logical box unchanged */
+  bool menu_physical_raster; /* opt-in Start/launcher, notifications and capture picker; logical box unchanged */
 };
 
 struct osd_box { int x, y, width, height; };
@@ -44,10 +50,21 @@ struct window_open_rules {
   int8_t maximized, fullscreen; /* 1 open so, -1 never, 0 as the client asks */
 };
 
+#include "../scene_sector.h"
+struct desktop_sector {
+  struct rediwm_sector arc;
+  int32_t x, y, width, height;
+  float border_color[4];
+  bool background, hub;
+  uint32_t member, members, groups, page, workspace, head;
+  float arrow, fade, intensity;
+};
 struct desktop_window {
+  const struct desktop_sector *sector;
   uint64_t id;
   const char *title, *app_id;
   bool active, minimized;
+  int32_t switcher_offset;
 };
 
 struct hdr_limits {
@@ -60,6 +77,7 @@ struct monitor_settings {
   int x, y;
   uint32_t transform;
   bool enabled, primary, positioned;
+  uint8_t vrr; /* off, automatic, always */
   float hdr_white;
 };
 
@@ -70,12 +88,30 @@ struct desktop_output_mode { int width, height, refresh_mhz; };
 struct desktop_output_info {
   char name[48];
   bool enabled, hdr_supported, hdr_active;
+  bool vrr_supported, vrr_active, vrr_needs_modeset;
   uint32_t head, scale, transform;
   int x, y, logical_width, logical_height;
   int width, height, refresh_mhz;
   int physical_width, physical_height;
-  uint32_t mode_count;
+  char vendor[4], model[16], serial[16]; /* empty if the display does not say */
+  bool has_preferred;
+  uint32_t mode_count, preferred_mode;
   struct desktop_output_mode modes[DESKTOP_OUTPUT_MODES];
+};
+/* What a display tool asks for, of every display. What it leaves out stays. */
+struct desktop_output_change {
+  char name[48];
+  bool enabled, has_mode, has_position, has_transform, has_scale, has_adaptive_sync, adaptive_sync;
+  struct desktop_output_mode mode; /* any rate if that is zero */
+  int x, y;
+  uint32_t transform;
+  double scale;
+};
+/* How the host asks about an accepted change, and ends it. */
+struct desktop_outputs_reply {
+  bool (*wanted)(uint64_t ticket); /* before anything is changed */
+  bool (*present)(uint64_t ticket); /* outputs_presented follows if true */
+  void (*finished)(uint64_t ticket, bool success);
 };
 enum desktop_outputs_result {
   OUTPUTS_UNCHANGED, OUTPUTS_APPLIED,
@@ -132,14 +168,50 @@ struct x11_settings {
   size_t length;
 };
 
-struct desktop_window_menu_geometry { uint32_t head; int32_t x, y, width, height; };
+/* The work area. The menu opens below an anchor of anchor_height, or above it. */
+struct desktop_window_menu_geometry { uint32_t head; int32_t x, y, width, height, anchor_height; };
+/* Where window `id` is now; false once it is gone. */
+bool desktop_window_area(void *server, uint64_t id, struct desktop_window_menu_geometry *);
 
+enum desktop_switcher_navigation {
+  SWITCHER_STAY, SWITCHER_DISMISS, SWITCHER_ACCEPT, SWITCHER_LEFT, SWITCHER_RIGHT, SWITCHER_UP, SWITCHER_DOWN,
+  SWITCHER_ACTION_MASK = 15, SWITCHER_ABOVE = 16, SWITCHER_ABOVE_REVERSE = 32
+};
 enum desktop_switcher_modifier { SWITCHER_ALT = 1, SWITCHER_CTRL = 2 };
 
 enum startup_step { STARTUP_SEAT_OPEN, STARTUP_SEAT_ACTIVE, STARTUP_FIRST_FRAME, STARTUP_WALLPAPER, STARTUP_SESSION_READY };
 
 /* Only internal shell consumers use this metadata; no pixels or client IPC. */
-struct desktop_preview_card { uint64_t id; int32_t x, y, width, height; };
+struct desktop_preview_card {
+  uint64_t id;
+  int32_t x, y, width, height;
+  struct { int32_t x, y, width, height; } shown; /* the part in view; menu cards only */
+};
+
+/* Scrolling: a new column's width, when the view moves, the direction of a
+ * display's strips, and the widths a shortcut steps through. */
+enum desktop_strip_center { STRIP_CENTER_NEVER, STRIP_CENTER_ON_OVERFLOW, STRIP_CENTER_ALWAYS };
+enum desktop_strip_direction { STRIP_AUTO, STRIP_HORIZONTAL, STRIP_VERTICAL };
+struct desktop_strip_preferences {
+  double width, widths[8];
+  double pan_speed; /* the view's way for a finger's */
+  uint32_t width_count;
+  bool border_seams; /* tiles leave a gutter for the handle between them */
+  enum desktop_strip_center center;
+  enum desktop_strip_direction direction;
+};
+
+/* Explicit retained shell viewports only, never a generic client target. */
+enum desktop_kinetic_panel {
+  REDIWM_KINETIC_PANEL_START = 1,
+  REDIWM_KINETIC_PANEL_NOTICES = 2,
+};
+struct desktop_kinetic_target {
+  uint64_t popup, tree, geometry;
+  uint32_t panel;
+  /* Logical pixels, even when a popup uses scaled design coordinates. */
+  double offset;
+};
 
 struct desktop_host {
   void *context;
@@ -166,6 +238,9 @@ struct desktop_host {
   bool (*allow_global)(void *context, const char *engine, const char *app, const char *name);
   void (*monitor_settings)(void *context, const char *name, struct monitor_settings *settings);
   uint32_t (*output_scale)(void *context, const char *name, int width, int height, int width_mm, int height_mm);
+  /* Fills the display's gamma table. False: leave the display as it is.
+   * Optional. */
+  bool (*output_gamma)(void *context, const char *name, uint32_t size, uint16_t *r, uint16_t *g, uint16_t *b);
   bool (*input_settings)(void *context, struct input_settings *settings);
   /* A cursor-shape-v1 shape for an output scale, in 120ths. Optional. */
   bool (*cursor_shape)(void *context, uint32_t shape, uint32_t scale, struct cursor_picture *result);
@@ -176,6 +251,11 @@ struct desktop_host {
   bool (*touch_output)(void *context, const char *id, char *name, size_t capacity);
   /* Outputs, input devices or workspaces changed. Optional; only a note. */
   void (*state_changed)(void *context);
+  /* Optional. False if it can not be. Without `reply` that is all. Else the
+   * displays are changed and saved, all or none, and `reply` hears of it. */
+  bool (*change_outputs)(void *context, const struct desktop_output_change *, size_t count,
+                         const struct desktop_outputs_reply *reply, uint64_t ticket);
+  void (*outputs_presented)(void *context, uint64_t ticket, bool all);
   void (*window_wait_changed)(void *context);
   // Private opt-in observation only; never an output render obligation.
   uint64_t (*frame_wait_submitted)(void *context, unsigned head);
@@ -190,18 +270,28 @@ struct desktop_host {
   void (*modifiers)(void *context, uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group);
   void (*repeat)(void *context, int rate, int delay);
   uint32_t (*window_gap)(void *context);
+  void (*strip_preferences)(void *context, const char *output, struct desktop_strip_preferences *preferences);
   bool (*snap_to_edges)(void *context);
+  bool (*allow_tearing)(void *context); /* in games; optional */
   bool (*float_app)(void *context, const char *app_id);
   /* The user's saved choice for the app: 1 floats, -1 tiles, 0 none. */
   int (*float_choice)(void *context, const char *app_id);
+  /* Saves that choice in the background, then applies it. */
+  void (*save_float_choice)(void *context, const char *app_id, uint64_t window, int choice);
   uint32_t (*window_rules)(void *context, const char *app_id, const char *title, bool dialog);
   void (*window_open_rules)(void *context, const char *app_id, const char *title, bool dialog, struct window_open_rules *out);
   int (*shortcut)(void *context, uint32_t key);
   /* Genuine depressed Alt/Ctrl, not IME virtual echo or latched modifiers. */
   uint32_t (*switcher_modifiers)(void *context);
+  bool (*switcher_label)(void *, const struct desktop_window *, int width, uint32_t *pixels, int pixel_width, int pixel_height, float scale);
+  bool (*switcher_flow)(void *, int64_t *, float *, float *, float *, float *);
+  bool (*switcher_circle)(void *, int64_t *now, float *base, float *accent, bool *background);
+  int32_t (*switcher_sample)(void *, uint32_t selected, bool opening, bool *moving);
+  int (*switcher_navigation)(void *context, uint32_t key);
   /* Actual keymap Logo modifier, for compositor-owned window moves. */
   bool (*move_modifier)(void *context);
   /* Synchronous borrowed labels; no client image or preview capture. */
+  bool (*switcher_hub)(void *, const struct desktop_window *, size_t, int, uint32_t *, int, int, float);
   bool (*switcher_paint)(void *context, const struct desktop_window *rows, size_t count,
                          size_t total, size_t selected, int width, int height, uint32_t *pixels);
   bool (*shell_shortcut)(void *context, int action);
@@ -218,6 +308,9 @@ struct desktop_host {
   /* Hardware audio and backlight keys may be handled even while a shell menu has focus. */
   bool (*audio_key)(void *context, uint32_t key);
   bool (*media_key)(void *context, uint32_t key);
+  /* An app rang the bell; hardware was plugged in or out during this session. */
+  void (*system_bell)(void *context);
+  void (*device_changed)(void *context, bool plugged);
   bool (*emoji_open)(void *context, const struct emoji_target *target);
   bool (*capture_open)(void *context, uint32_t head, bool picker);
   bool (*recording_toggle)(void *context, uint32_t head, bool allow_open);
@@ -245,6 +338,9 @@ struct desktop_host {
   /* Optional physical-density menu image. Layout and pointer coordinates remain logical. */
   bool (*menu_paint_physical)(void *context, uint32_t *pixels, int width, int height, float scale);
   bool (*menu_tip_paint)(void *context, uint32_t *pixels, int width, int height, float scale);
+  /* What the menu shows above its live pictures, as large as the menu. False
+   * for nothing. Called right after the menu itself was painted. */
+  bool (*menu_overlay_paint)(void *context, uint32_t *pixels, int width, int height, float scale);
   /* Start/Launcher only: return retained painted card slots relative to the menu. */
   size_t (*menu_preview_cards)(void *context, int x, int y, int width, int height,
                                struct desktop_preview_card *out, size_t capacity);
@@ -255,7 +351,7 @@ struct desktop_host {
   bool (*chip_preview_paint)(void *context, uint32_t *pixels, int width, int height, float scale);
   bool (*chip_preview_card)(void *context, struct desktop_preview_card *out);
   /* Optional independent noninteractive on-screen feedback. */
-  bool (*osd_step)(void *context, struct osd_box *box, int *delay);
+  bool (*osd_step)(void *context, struct osd_box *box, uint32_t *head, int *delay);
   bool (*osd_paint)(void *context, uint32_t *pixels);
   /* Optional visual sample on a confirmed primary-output presentation. */
   /* Independent noninteractive tooltip, with immediate validity check. */
@@ -263,8 +359,13 @@ struct desktop_host {
   bool (*tooltip_paint)(void *context, uint32_t *pixels);
   bool (*tooltip_visible)(void *context);
   bool (*panel_motion)(void *context, double x, double y, bool inside, bool *changed);
+  /* A chip selection: ordinary click toggles; middle press requests close.
+   * The seat owns the button pair and revalidates the live mapping. */
   uint64_t (*panel_button)(void *context, uint32_t code, bool pressed);
+  bool (*panel_dragging)(void *context); /* a chip follows the pointer */
   bool (*panel_scroll)(void *context, double delta, int32_t discrete);
+  bool (*panel_kinetic_target)(void *context, struct desktop_kinetic_target *out);
+  bool (*panel_kinetic_scroll)(void *context, const struct desktop_kinetic_target *target, double delta);
   void (*bind)(void *context, void *registry, uint32_t name, const char *interface, uint32_t version);
   void (*attach)(void *context, void *surface);
   void (*unbind)(void *context);
@@ -279,6 +380,9 @@ bool desktop_open_start_menu(void *server, bool launcher);
 /* This session has the displays, and is not locked. Unlike the one above, it
  * is also true without a keyboard. */
 bool desktop_in_front(void *server);
+void desktop_keep_awake(void *server, bool awake);
+/* As if there had been input. */
+void desktop_note_activity(void *server);
 bool desktop_keyboard_group_available(void *server);
 bool desktop_set_keyboard_group(void *server, uint32_t group);
 bool desktop_pointer_settings_available(void *server);
@@ -294,18 +398,27 @@ enum desktop_outputs_result desktop_outputs_apply(void *server);
 /* The same after a refused change. A display that refuses its mode now gets
  * another one, as at login. */
 enum desktop_outputs_result desktop_outputs_restore(void *server);
+/* Asks output_gamma again for every display. No frame is drawn. */
+void desktop_refresh_gamma(void *server);
+enum desktop_gamma_status { GAMMA_NEUTRAL, GAMMA_PENDING, GAMMA_APPLIED, GAMMA_UNSUPPORTED, GAMMA_REJECTED };
+struct desktop_gamma { uint32_t size; enum desktop_gamma_status status; };
+/* What became of output_gamma's table on a display that is on. Changes nothing.
+ * False: nobody here has color tables, or the display is not on. */
+bool desktop_gamma_state(void *server, const char *name, struct desktop_gamma *out);
 /* Live devices for Settings. Handles are struct libinput_device, borrowed for
  * the call; `token` names the device until it goes. */
 struct desktop_input_device {
   uint64_t token;
   void *handle;
   bool touch, touch_mapped;
+  bool touch_reported; /* the device itself names a display */
   char id[NATIVE_POINTER_ID_CAPACITY]; /* empty: not editable */
   char output[NATIVE_OUTPUT_NAME_CAPACITY];
 };
 size_t desktop_input_devices(void *server, struct desktop_input_device *out, size_t capacity);
 void desktop_window_rules_refresh(void *server);
 void desktop_repaint(void *server);
+void desktop_switcher_icon_ready(void *server);
 void desktop_session_failed(void *server);
 void desktop_session_quit(void *server);
 bool desktop_emoji_valid(void *server, const struct emoji_target *target);
@@ -382,21 +495,36 @@ bool desktop_recording_source(void *server, const struct desktop_capture_request
 void *desktop_recording_client_create(void *server, int fd);
 bool desktop_capturing(void *server);
 void desktop_stop_capture(void *server);
+/* Show Desktop (native_show_desktop.zig). */
+bool desktop_show_desktop(void *server);
+bool desktop_showing_desktop(void *server);
+bool desktop_peek_allowed(void *server);
+bool desktop_peek_interrupted(void *server);
+void desktop_peek_end(void *server);
 uint64_t desktop_newest_window(void *server);
+/* The app that shortcuts go to instead of the shell; empty without a name, null for none. */
+const char *desktop_shortcuts_inhibitor(void *server);
 bool desktop_activate_app(void *server, const uint8_t *app_id, size_t length);
 bool desktop_activation_token(void *server, uint8_t *name, size_t capacity);
 bool desktop_notification_activation_token(void *server, uint8_t *name, size_t capacity);
 bool desktop_window_appeared(void *server, int32_t pid, const uint8_t *app_id, size_t length, uint64_t after);
 
 enum desktop_window_action {
-  WINDOW_MINIMIZE, WINDOW_RESTORE, WINDOW_MAXIMIZE, WINDOW_UNMAXIMIZE, WINDOW_CLOSE, WINDOW_EXIT_FULLSCREEN
+  WINDOW_TOGGLE_FLOATING, WINDOW_TOGGLE_ALWAYS_ON_TOP, WINDOW_CLOSE, WINDOW_FORCE_CLOSE,
+  WINDOW_ALWAYS_FLOAT_APP, WINDOW_ALWAYS_TILE_APP, WINDOW_FORGET_APP
 };
-struct desktop_window_state { uint64_t layout_revision; bool minimized, maximized, fullscreen; };
+/* What the window menu's rows depend on (taskbar/window_menu_model.zig). */
+struct desktop_window_state { uint64_t layout_revision; bool always_on_top, tiling, can_float, floats;
+  bool can_save; int app_choice; /* for the app, as float_choice */ };
 bool desktop_window_state(void *server, uint64_t id, struct desktop_window_state *state);
 void desktop_window_action(void *server, uint64_t id, enum desktop_window_action action);
 
 // Window strings are borrowed for the duration of the synchronous layout pass.
+// In the order of the taskbar's chips.
 size_t desktop_windows(void *server, struct desktop_window *out, size_t capacity);
+/* A chip on the taskbar, along it. */
+struct desktop_chip_slot { uint64_t id; double x, width; };
+bool desktop_chip_drag(void *server, uint64_t id, const struct desktop_chip_slot *slots, size_t count, double axis);
 
 /* Internal Start/launcher host only, not client IPC. All mapped owner roots
  * across native workspaces. Strings borrow the scene for this event turn;
@@ -405,7 +533,11 @@ struct desktop_launcher_window {
   uint64_t id;
   const char *title, *app_id;
   uint32_t workspace;
+  uint64_t focus_order; /* the higher, the later it had the focus; 0 never */
   bool active, minimized;
+  /* On a workspace that tiles; whether it floats there; whether that can be
+   * changed now; and whether it is a tile of a split layout in view. */
+  bool tiling, floats, can_float, can_split;
 };
 /* SIZE_MAX means refused/unavailable, not an empty desktop. */
 size_t desktop_launcher_windows(void *server, struct desktop_launcher_window *out,
@@ -418,6 +550,17 @@ bool desktop_launcher_action_allowed(void *server, bool keyboard);
  * displayed revision, exact raw app ID and current seat before switching. */
 bool desktop_launcher_activate(void *server, uint64_t id, const uint8_t *app_id,
                                size_t length, uint64_t revision, bool keyboard);
+
+/* What a card or its app's buttons do to a listed window, by the same rules. The
+ * menu stays open, and the focus where it is. */
+enum desktop_launcher_command {
+  LAUNCHER_CLOSE, /* asks it, as its titlebar does */
+  LAUNCHER_TOGGLE_FLOATING,
+  LAUNCHER_TOGGLE_SPLIT,
+  LAUNCHER_MOVE_HERE, /* to the workspace in view */
+};
+bool desktop_launcher_command(void *server, uint64_t id, const uint8_t *app_id, size_t length,
+                              uint64_t revision, bool keyboard, enum desktop_launcher_command command);
 
 /* Private Start/Launcher rim host. Bit 31 means decorated, low bits use
  * ui.window_chrome.Slot. The action requires an actual physical primary

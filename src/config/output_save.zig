@@ -1,6 +1,8 @@
 //! Patch only the selected connector's mode, scale or position fields, then atomically replace
 //! the config. Validate both versions so an invalid file is never overwritten.
 const std = @import("std");
+const config_path = @import("path.zig");
+const readConfig = config_path.read;
 const Io = std.Io;
 const loader = @import("loader.zig");
 const theme = @import("ui").theme;
@@ -11,31 +13,56 @@ pub const Patch = @import("output_config.zig").Patch;
 /// A validated file staged before the display commit; publish only after it succeeds.
 pub const Prepared = struct {
     allocator: std.mem.Allocator,
-    io: Io,
-    path: []const u8,
-    temporary: []const u8,
+    staged: @import("platform").replace.Staged,
     original: []const u8,
     config: ?loader.Config,
 
-    pub fn publish(self: Prepared) !void {
+    pub fn publish(self: *Prepared) !void {
         // Do not overwrite an external editor's newer state while the
         // compositor was testing the staged output change.
-        const current = try Io.Dir.cwd().readFileAlloc(self.io, self.path, self.allocator, .limited(1 << 20));
-        defer self.allocator.free(current);
-        if (!std.mem.eql(u8, self.original, current)) return error.ConfigChanged;
-        try Io.Dir.rename(.cwd(), self.temporary, .cwd(), self.path, self.io);
+        try config_path.publish(&self.staged, self.original);
     }
 
     pub fn deinit(self: *Prepared) void {
         if (self.config) |*config| config.deinit();
-        Io.Dir.cwd().deleteFile(self.io, self.temporary) catch {};
-        self.allocator.free(self.temporary);
+        self.staged.deinit();
         self.allocator.free(self.original);
     }
 };
 
 pub fn prepare(allocator: std.mem.Allocator, io: Io, path: []const u8, name: []const u8, patch: Patch, environ: std.process.Environ) !Prepared {
-    try patch.validate();
+    var named = patch;
+    named.output = name;
+    return prepareAll(allocator, io, path, &.{named}, environ);
+}
+
+/// For several displays, by `output`, in one file: all are saved or none.
+pub fn prepareAll(allocator: std.mem.Allocator, io: Io, path: []const u8, patches: []const Patch, environ: std.process.Environ) !Prepared {
+    if (path.len == 0) return error.NoConfigPath;
+    for (patches) |patch| {
+        try patch.validate();
+        // Connector names normally contain only letters, digits and hyphens.
+        // This parser's strings do not decode escapes, so reject unsafe names.
+        if (std.mem.indexOfAny(u8, patch.output, "\"\\\r\n") != null) return error.InvalidOutputName;
+    }
+    const original = try readConfig(allocator, path);
+    errdefer allocator.free(original);
+    var old = try loader.parse(allocator, original, path);
+    defer old.deinit();
+    var result = try allocator.dupe(u8, original);
+    defer allocator.free(result);
+    for (patches) |patch| {
+        const patched = try patchText(allocator, result, patch.output, patch);
+        allocator.free(result);
+        result = patched;
+    }
+    var checked = try loader.loadFromBytes(allocator, result, path, environ, io);
+    errdefer checked.deinit();
+    const staged = try @import("platform").replace.Staged.init(allocator, io, path, ".display-save.tmp", result);
+    return .{ .allocator = allocator, .staged = staged, .original = original, .config = checked };
+}
+
+fn patchText(allocator: std.mem.Allocator, original: []const u8, name: []const u8, patch: Patch) ![]u8 {
     var fields_list: std.ArrayList(u8) = .empty;
     defer fields_list.deinit(allocator);
     inline for (.{ "width", "height", "refresh_mhz", "x", "y", "scale", "sdr_white" }) |key| {
@@ -69,16 +96,8 @@ pub fn prepare(allocator: std.mem.Allocator, io: Io, path: []const u8, name: []c
     if (patch.primary) |value| try fields_list.appendSlice(allocator, if (value) "primary = true\n" else "primary = false\n");
     if (patch.auto_scale) try fields_list.appendSlice(allocator, "scale = \"auto\"\n");
     const fields = fields_list.items;
-    if (path.len == 0) return error.NoConfigPath;
-    // Connector names normally contain only letters, digits and hyphens.
-    // This parser's strings do not decode escapes, so reject unsafe names.
-    if (std.mem.indexOfAny(u8, name, "\"\\\r\n") != null) return error.InvalidOutputName;
-    const original = try Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1 << 20));
-    errdefer allocator.free(original);
-    var old = try loader.parse(allocator, original, path);
-    defer old.deinit();
     var result: std.ArrayList(u8) = .empty;
-    defer result.deinit(allocator);
+    errdefer result.deinit(allocator);
     var matched = false;
     var start: usize = 0;
     var offset: usize = 0;
@@ -100,17 +119,7 @@ pub fn prepare(allocator: std.mem.Allocator, io: Io, path: []const u8, name: []c
         try result.appendSlice(allocator, header);
         try result.appendSlice(allocator, fields);
     }
-    var checked = try loader.loadFromBytes(allocator, result.items, path, environ, io);
-    errdefer checked.deinit();
-    const stat = try Io.Dir.cwd().statFile(io, path, .{});
-    const temporary = try std.fmt.allocPrint(allocator, "{s}.display-save.tmp", .{path});
-    errdefer allocator.free(temporary);
-    const file = try Io.Dir.cwd().createFile(io, temporary, .{ .exclusive = true, .permissions = stat.permissions });
-    defer file.close(io);
-    errdefer Io.Dir.cwd().deleteFile(io, temporary) catch {};
-    try file.writeStreamingAll(io, result.items);
-    try file.sync(io);
-    return .{ .allocator = allocator, .io = io, .path = path, .temporary = temporary, .original = original, .config = checked };
+    return result.toOwnedSlice(allocator);
 }
 
 fn appendBlock(allocator: std.mem.Allocator, result: *std.ArrayList(u8), block: []const u8, is_output: bool, name: []const u8, fields: []const u8, patch: Patch, matched: *bool) !void {

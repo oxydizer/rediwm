@@ -708,6 +708,9 @@ def run(binary, directory, scenario, driver, editor):
 
         disable_clock(root, env)
         with Path(env["REDIWM_CONFIG"]).open("a") as settings:
+            # These compare plain colors, also while no window has the focus.
+            if scenario.startswith("rotation-"):
+                settings.write("inactive_dim = false\n")
             scanout(settings, scenario)
         # All geometry-oriented fixtures use flat motion for exact pixel
         # placement. Exercise the configurable curve in its own lane.
@@ -750,6 +753,7 @@ def run(binary, directory, scenario, driver, editor):
 
         if scenario.startswith("settings-"):
             settings_app.prepare(directory, env)
+            binary = settings_app.stage(root, binary)
         if refused:
             settings_app.prepare_refused(directory, env, scenario)
 
@@ -773,8 +777,11 @@ def run(binary, directory, scenario, driver, editor):
             settings_app.laptop(root, driver, driver_env)
         # Only these two lanes exercise the native login-manager and sleep
         # inhibitor protocol. Keep their real private mock service active.
-        if scenario not in ("sleep", "login", "poweroff", "unproven", "startup", "keylight"):
+        if scenario not in ("sleep", "login", "poweroff", "unproven", "startup", "keylight", "awake", "deaf"):
             driver_env["REDIWM_TEST_NO_LOGIN_MANAGER"] = "1"
+        if scenario == "settings-app":
+            for name, file in settings_app.REFUSALS.items():
+                driver_env[name] = str(root / file)
         if rotation or scenario in ("input", "acceleration", "hotplug", "stacked", "capture", "plane"):
             from theme_packs import cursor_bytes
             icons = root / "icons"
@@ -786,7 +793,7 @@ def run(binary, directory, scenario, driver, editor):
             (theme / "xterm").write_bytes(cursor_bytes([(32, 1, 1, 0, 0, struct.pack("<I", TEXT_COLOR))]))
             (theme / "pointer").write_bytes(cursor_bytes([(32, 1, 1, 0, 0, struct.pack("<I", 0xff00ffff))]))
             driver_env["XCURSOR_PATH"] = str(icons)
-        if rotation or scenario in ("seat", "seat-active", "seat-unowned", "input", "acceleration", "hotplug", "stacked", "capture", "menu", "sleep", "login", "poweroff", "unproven", "startup", "keylight", "plane", "settings-app") or app:
+        if rotation or scenario in ("seat", "seat-active", "seat-unowned", "input", "acceleration", "hotplug", "stacked", "capture", "menu", "sleep", "login", "poweroff", "unproven", "startup", "keylight", "awake", "deaf", "plane", "settings-app") or app:
             monitor, notifications = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
             stack.enter_context(monitor)
             stack.enter_context(notifications)
@@ -807,7 +814,7 @@ def run(binary, directory, scenario, driver, editor):
             driver_env.update(LIBSEAT_BACKEND="fixture", REDIWM_TEST_SEAT_FD=str(broker.fileno()),
                               REDIWM_TEST_DRM_FD=str(device.fileno()))
             backend = ["--seat-card", "/dev/dri/fixture-only"]
-        if scenario in ("sleep", "login", "poweroff", "unproven", "startup", "keylight"):
+        if scenario in ("sleep", "login", "poweroff", "unproven", "startup", "keylight", "awake", "deaf"):
             import sleep
             lines, reports = sleep.prepare(root, launch, env, driver_env, stack, descriptors, scenario)
         if scenario.startswith("hdr"):
@@ -817,8 +824,10 @@ def run(binary, directory, scenario, driver, editor):
             node = str(args.gpu.resolve(strict=True))
             assert node.startswith("/dev/dri/renderD")
             driver_env.update(REDIWM_TEST_GPU_NODE=node, REDIWM_RENDER_DRM_DEVICE=node)
-        supervised = scenario in ("sleep", "login", "poweroff", "unproven", "startup", "keylight")
-        command = [binary] if supervised else [binary, *backend, child]
+        supervised = scenario in ("sleep", "login", "poweroff", "unproven", "startup", "keylight", "awake", "deaf")
+        # The X server is a choice of the command line, not of the config alone.
+        x11 = ["--xwayland"] if scenario == "settings-app" and os.environ.get("REDIWM_TEST_CLINT_XWAYLAND") else []
+        command = [binary] if supervised else [binary, *x11, *backend, child]
         options = {}
         if scenario == "startup":
             driver_env.update(REDIWM_STARTUP_TIMING="1", REDIWM_LOGIN_STARTED_NS=str(time.monotonic_ns() - 500_000_000))
@@ -850,13 +859,17 @@ def run(binary, directory, scenario, driver, editor):
             from supervised import acknowledge
             child = acknowledge(server, reports)
         else:
+            if scenario == "settings-app":
+                # Xwayland takes a while, and the displays go on meanwhile.
+                displays = settings_app.Displays(control)
+                displays.start()
             Observer(server).expect("ready native-kms")
         if scenario == "settings-seat":
             settings_app.check_seat(env, server, control, source, commands, monitor)
             assert not (root / child).exists()
             return
         if scenario == "settings-app":
-            settings_app.check(root, env, binary, server, control, storage, source, commands, launch, driver.parent / "security/fixture", monitor)
+            settings_app.check(root, env, binary, server, displays, storage, source, commands, launch, driver.parent / "security/fixture", monitor)
             assert not (root / child).exists()
             return
         if refused:
@@ -864,6 +877,12 @@ def run(binary, directory, scenario, driver, editor):
             assert not (root / child).exists()
             return
         front = display.event("enabled")
+        if scenario == "deaf":
+            sleep.check_deaf(display, launch, env, driver_env["DBUS_SESSION_BUS_ADDRESS"])
+            return
+        if scenario == "awake":
+            sleep.check_awake(display, launch, env, child, driver_env["DBUS_SESSION_BUS_ADDRESS"])
+            return
         if supervised:
             sleep.check(display, scenario, lines, reports, source, root, commands, Path(env["REDIWM_CONFIG"]))
             assert not (root / child).exists()
@@ -1040,7 +1059,7 @@ if __name__ == "__main__":
         if subprocess.run(["pkg-config", "--atleast-version=1.33.0", "libinput"]).returncode == 0:
             flags.append("-DREDIWM_LIBINPUT_133")
         subprocess.run(["cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror", *flags,
-                        HERE / "kms_fixture.c", HERE / "input_fixture.c", *([HERE / "hdr_fixture.c"] if args.gpu else []),
+                        HERE / "kms_fixture.c", HERE / "input_fixture.c", HERE / ("hdr_fixture.c" if args.gpu else "gamma_fixture.c"),
                         "-o", driver, "-ldl", "-lgbm"], check=True)
         for name in args.binaries:
             binary = Path(name).resolve(strict=True)
@@ -1057,7 +1076,7 @@ if __name__ == "__main__":
                 print(f"{binary}: inherited active scanout refused; managed seat without master refused; active managed takeover and pause/resume passed")
                 continue
             if args.power:
-                for scenario in ("sleep", "login", "poweroff", "unproven", "startup", "keylight"):
+                for scenario in ("sleep", "login", "poweroff", "unproven", "startup", "keylight", "awake", "deaf"):
                     run(binary, suite, scenario, driver, None)
                 continue
             if args.settings_only:

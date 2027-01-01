@@ -56,6 +56,15 @@ def popup_input(ipc, identity, send, observer, listener, owner_id, factor=1, sca
     print("Native X11 popup passed: pixels, XCB click, owner keyboard focus and taskbar isolation")
 
 
+def expect_wm_state(send, observer, state):
+    """Read the client-visible ICCCM property, not the compositor's state."""
+    def observed():
+        send("wm-state")
+        _, value, icon = observer.expect("wm-state").split()
+        return int(value) == state and int(icon) == 0
+    wait_for(observed, f"ICCCM WM_STATE {state} was not acknowledged", timeout=5)
+
+
 def check_modes(ipc, identity, send, observer, factor=1, scale=1):
     """Verify the X server's actual geometry, properties and composed pixels."""
     def mode_info():
@@ -76,12 +85,33 @@ def check_modes(ipc, identity, send, observer, factor=1, scale=1):
     initial = mode_info()
     assert initial[4] == 0 and initial[5] & 7 == 7, initial
     floating = initial[:4]
+    expect_wm_state(send, observer, 1)
     send("display-info")
     _, width, height, _, _ = observer.expect("root").split()
     full = (0, 0, int(width), int(height))
+    # Output-sized ordinary windows do not become fullscreen by geometry.
+    send(f"configure 0 0 {width} {height}")
+    expect_modes(0, full)
+
+    def ordinary_covered():
+        ipc.wait_for_frame()
+        box = ipc.get_window_debug(identity)["client_box"]
+        cx = round((box["x"] + box["width"] / 2) * scale)
+        cy = round((box["y"] + box["height"] / 2) * scale)
+        edge_x = round((box["x"] + box["width"] - 5) * scale)
+        edge_y = round((box["y"] + box["height"] - 5) * scale)
+        return (ipc.sample_pixels(cx, cy)["pixels"] == [0xffffffff] and
+                ipc.sample_pixels(edge_x, edge_y)["pixels"] != [0xffffffff])
+
+    wait_for(ordinary_covered, "ordinary output-sized X11 window hid the taskbar", timeout=5)
+    send("configure " + " ".join(map(str, floating)))
+    expect_modes(0, floating)
     send("mode-foreign")
     expect_modes(8, floating)
-    send("mode-change 1 1")  # Add fullscreen
+    # A Wine-like managed client waits for NormalState before it sends
+    # its actual late fullscreen EWMH request.
+    send("fullscreen-after-normal")
+    observer.expect("fullscreen-requested")
     expect_modes(9, full)
 
     def covers_output():
@@ -254,22 +284,119 @@ def exercise(root, launch, command, ipc, app, child, out, selection=None):
     send("unmap")
     observer.expect("unmapped")
     listener.expect(f"closed {initial}")
+    expect_wm_state(send, observer, 0)
     # The same XID can change its role between maps. Verify actual X
     # pointer delivery using the new ConfigureNotify geometry.
     from desktop import window_ids
     from ui_driver import UIDriver
     ui = UIDriver(ipc)
     wait_for(lambda: not window_ids(ui, identity), "unmapped owner remained on taskbar")
+    # Initial IconicState is a real hidden, listed map, not a fake normal
+    # acknowledgement. Wine can then withdraw and remap to NormalState.
+    send("mode-premap-iconic")
+    send("map")
+    observer.expect("mapped")
+    iconic_handle = listener.expect("mapped XwaylandFixture").split()[2]
+    expect_wm_state(send, observer, 3)
+
+    wait_for(lambda: len(window_ids(ui, identity)) == 1,
+             "initial iconic map was not listed on the taskbar", timeout=5)
+    send("mode-info")
+    _, x, y, width, height, _, _ = observer.expect("modes").split()
+    client_box = ipc.get_window_debug(identity)["client_box"]
+    cx = client_box["x"] + int(x) + int(width) // 2
+    cy = client_box["y"] + int(y) + int(height) // 2
+    ipc.wait_for_frame()
+    assert ipc.sample_pixels(cx, cy)["pixels"] != [0xffffffff], "iconic map was visible"
+    chip, = window_ids(ui, identity)
+    ui.client_click(identity, chip)
+    expect_wm_state(send, observer, 1)
+    def visible_after_restore():
+        send("mode-info")
+        _, x, y, width, height, _, _ = observer.expect("modes").split()
+        ipc.wait_for_frame()
+        return ipc.sample_pixels(client_box["x"] + int(x) + int(width) // 2,
+                                 client_box["y"] + int(y) + int(height) // 2)["pixels"] == [0xffffffff]
+    wait_for(visible_after_restore, "taskbar restore did not reveal the iconic X11 window", timeout=5)
+    send("unmap")
+    observer.expect("unmapped")
+    listener.expect(f"closed {iconic_handle}")
+    expect_wm_state(send, observer, 0)
+    send("mode-premap-iconic")
+    send("map")
+    observer.expect("mapped")
+    iconic_handle = listener.expect("mapped XwaylandFixture").split()[2]
+    expect_wm_state(send, observer, 3)
+    send("unmap")
+    observer.expect("unmapped")
+    listener.expect(f"closed {iconic_handle}")
+    expect_wm_state(send, observer, 0)
+    send("mode-premap-normal")
+    send("map")
+    observer.expect("mapped")
+    normal_handle = listener.expect("mapped XwaylandFixture").split()[2]
+    expect_wm_state(send, observer, 1)
+    send("fullscreen-after-normal")
+    observer.expect("fullscreen-requested")
+    send("display-info")
+    _, width, height, _, _ = observer.expect("root").split()
+    def late_fullscreen():
+        send("mode-info")
+        _, *fields = observer.expect("modes").split()
+        return tuple(map(int, fields[:5])) == (0, 0, int(width), int(height), 1)
+    wait_for(late_fullscreen, "late fullscreen after real iconic recovery was not acknowledged", timeout=5)
+    send("mode-change 0 1")
+    send("unmap")
+    observer.expect("unmapped")
+    listener.expect(f"closed {normal_handle}")
+    expect_wm_state(send, observer, 0)
     send("override 1")
     click_window("40 40 120 90", remap=True)
     assert not window_ids(ui, identity), "unmanaged XID reached the taskbar"
+    # The old WithdrawnState must not become NormalState for this OR map.
+    expect_wm_state(send, observer, 0)
     send("unmap")
     observer.expect("unmapped")
     send("override 0")
+    # A reused XID can request fullscreen before its next managed map.
+    # The previous override-redirect role must not suppress it.
+    send("mode-premap-fullscreen")
     send("map")
     observer.expect("mapped")
     remapped = listener.expect("mapped XwaylandFixture").split()[2]
     assert remapped != initial
+    expect_wm_state(send, observer, 1)
+    send("display-info")
+    _, width, height, _, _ = observer.expect("root").split()
+
+    def mode_is(bits, geometry):
+        send("mode-info")
+        _, *fields = observer.expect("modes").split()
+        values = tuple(map(int, fields))
+        return values[:4] == geometry and values[4] == bits
+
+    wait_for(lambda: mode_is(1, (0, 0, int(width), int(height))),
+             "premap fullscreen request was lost after override-redirect", timeout=5)
+
+    def premap_painted():
+        ipc.wait_for_frame()
+        box = ipc.get_window_debug(identity)["client_box"]
+        return ipc.sample_pixels(box["x"] + box["width"] - 5,
+                                 box["y"] + box["height"] - 5)["pixels"] == [0xffffffff]
+
+    wait_for(premap_painted, "premap fullscreen remained behind the taskbar", timeout=5)
+    send("mode-change 0 1")
+    wait_for(lambda: mode_is(0, (40, 40, 120, 90)),
+             "premap fullscreen exit did not restore X11 geometry", timeout=5)
+
+    def premap_restored():
+        ipc.wait_for_frame()
+        box = ipc.get_window_debug(identity)["client_box"]
+        return (ipc.sample_pixels(box["x"] + 100, box["y"] + 85)["pixels"] == [0xffffffff] and
+                ipc.sample_pixels(box["x"] + box["width"] - 5,
+                                  box["y"] + box["height"] - 5)["pixels"] != [0xffffffff])
+
+    wait_for(premap_restored, "premap fullscreen exit did not restore pixels", timeout=5)
     click_window()
     popup_input(ipc, identity, send, observer, listener, remapped)
     ipc.key(56, True)

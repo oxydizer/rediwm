@@ -27,13 +27,7 @@ static void device_points(float out[][2], const double in[][2], int n, struct re
     for (int i = 0; i < 3; i++) wlr_box_transform(&px[i], &at[i], wlr_output_transform_invert(transform), W, H);
     const int ex[2] = {px[1].x - px[0].x, px[1].y - px[0].y}, ey[2] = {px[2].x - px[0].x, px[2].y - px[0].y};
     const double pre_w = (transform & 1) ? box->height : box->width, pre_h = (transform & 1) ? box->width : box->height;
-    const double shift[2] = {(ex[0] < 0 ? pre_w : 0) + (ey[0] < 0 ? pre_h : 0),
-                             (ex[1] < 0 ? pre_w : 0) + (ey[1] < 0 ? pre_h : 0)};
-    for (int i = 0; i < n; i++) {
-        const double lx = (in[i][0] - f.x) * pre_w / f.width, ly = (in[i][1] - f.y) * pre_h / f.height;
-        out[i][0] = (float)(ex[0] * lx + ey[0] * ly + shift[0]);
-        out[i][1] = (float)(ex[1] * lx + ey[1] * ly + shift[1]);
-    }
+    rediwm_device_points(&out[0][0], &in[0][0], n, f, pre_w, pre_h, ex, ey);
 }
 // The backend supplies the same sampled axes as device_box. All sector
 // projection arithmetic and polar reflection use the shared neutral helper.

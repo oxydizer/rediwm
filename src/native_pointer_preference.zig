@@ -42,7 +42,7 @@ pub const Change = union(enum) {
         switch (self) {
             inline else => |value, tag| try config.setting_save.saveInputOrCreate(a, io, path, @tagName(tag), value),
         }
-        const text = try std.Io.Dir.cwd().readFileAlloc(io, path, a, .limited(1 << 20));
+        const text = try config.path.read(a, path);
         defer a.free(text);
         var parsed = try config.loader.parse(a, text, path);
         defer parsed.deinit();

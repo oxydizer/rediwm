@@ -55,6 +55,7 @@ fn armFrame(server: *Server) bool {
     nested.frame = c.wl_surface_frame(nested.surface);
     if (nested.frame == null or c.wl_callback_add_listener(nested.frame, &frame_events, server) != 0) return false;
     c.submit_frames(server, 0);
+    if (server.switcher_frame) |row| row(server.seat, c.ROW_SUBMITTED, 0);
     return true;
 }
 

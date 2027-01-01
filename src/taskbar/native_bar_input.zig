@@ -3,6 +3,7 @@
 const ui = @import("ui");
 const native = @import("c_native");
 const start_button = @import("start_button.zig");
+const list = @import("window_list.zig");
 const Bar = @import("native.zig");
 const start_id = Bar.start_id;
 const capture_id = Bar.capture_id;
@@ -18,6 +19,7 @@ const wired_id = Bar.wired_id;
 const source_id = Bar.source_id;
 const transfer_id = Bar.transfer_id;
 const workspace_id = Bar.workspace_id;
+const show_desktop_id = Bar.show_desktop_id;
 
 /// Pure lookup using the same retained layout as pointer motion.
 pub fn targetAt(self: *const Bar, x: f64, y: f64) u64 {
@@ -48,10 +50,17 @@ fn targetInside(self: *const Bar, x: f64, y: f64) u64 {
     if (self.wifi_box.contains(local_x, local_y)) id = wifi_id;
     if (self.wired_box.contains(local_x, local_y)) id = wired_id;
     if (self.source_box.contains(local_x, local_y)) id = source_id;
+    if (self.lip_box.contains(local_x, local_y)) id = show_desktop_id;
     return id;
 }
 
 pub fn motion(self: *Bar, server: *anyopaque, x: f64, y: f64, inside: bool, changed: *bool) bool {
+    self.pointer_x = @intFromFloat(@floor(x));
+    self.pointer = .{ x, y };
+    if (self.chip_drag != null) if (dragChip(self, server, x, y, inside)) |moved| {
+        changed.* = moved;
+        return true;
+    };
     const hit = menuMotion(self, server, x, y, inside, changed);
     if (!inside) self.chip_preview.pressed = 0;
     const free = inside and self.activeMenu() == .none;
@@ -61,6 +70,48 @@ pub fn motion(self: *Bar, server: *anyopaque, x: f64, y: f64, inside: bool, chan
     } else 0 else 0;
     if (self.chip_preview.motion(self, server, chip, over, ui.anim.nowMs())) changed.* = true;
     return hit or over;
+}
+
+/// The held chip follows the pointer, also outside the bar. Null while it may
+/// still be a click, and once something else has the pointer.
+fn dragChip(self: *Bar, server: *anyopaque, x: f64, y: f64, inside: bool) ?bool {
+    const drag = &self.chip_drag.?;
+    if (!inside or self.activeMenu() != .none) {
+        self.chip_drag = null;
+        return null;
+    }
+    var changed = false;
+    if (!drag.active) {
+        if (!list.dragThresholdCrossed(drag.x, drag.y, x, y)) return null;
+        drag.active = true;
+        self.pressed = 0;
+        changed = true;
+    }
+    const id = drag.id;
+    if (self.hover != id) changed = true;
+    self.hover = id;
+    if (reorder(self, server, id, x, y) catch false) changed = true;
+    self.dirty = self.dirty or changed;
+    return changed;
+}
+
+fn reorder(self: *Bar, server: *anyopaque, id: u64, x: f64, y: f64) !bool {
+    const side = self.position.vertical();
+    const allocator = @import("std").heap.c_allocator;
+    const slots = try allocator.alloc(native.struct_desktop_chip_slot, self.chips.items.len);
+    defer allocator.free(slots);
+    var count: usize = 0;
+    // A chip that does not fit has no place to drop at.
+    for (self.chips.items) |chip| if (chip.box.width > 0) {
+        slots[count] = .{ .id = chip.id, .x = @floatFromInt(if (side) chip.box.y else chip.box.x), .width = @floatFromInt(if (side) chip.box.height else chip.box.width) };
+        count += 1;
+    };
+    const axis = if (side) y - @as(f64, @floatFromInt(self.box.y)) else x - @as(f64, @floatFromInt(self.box.x));
+    if (!native.desktop_chip_drag(server, id, slots.ptr, count, axis)) return false;
+    // The next motion may come before the bar's next step.
+    try self.refreshWindows(server);
+    self.arrange();
+    return true;
 }
 
 fn menuMotion(self: *Bar, server: *anyopaque, x: f64, y: f64, inside: bool, changed: *bool) bool {
@@ -92,6 +143,13 @@ fn menuMotion(self: *Bar, server: *anyopaque, x: f64, y: f64, inside: bool, chan
 }
 
 pub fn button(self: *Bar, server: *anyopaque, code: u32, pressed: bool, app: *@import("../desktop/app.zig").App) u64 {
+    if (self.chip_drag) |drag| {
+        if (code != 0x110 or pressed) return 0;
+        self.chip_drag = null;
+        self.pressed = 0;
+        self.dirty = true;
+        return if (drag.active or self.activeMenu() != .none) 0 else drag.id;
+    }
     if (self.chip_preview.button(self, server, code == 0x110, pressed)) {
         self.pressed = 0;
         return 0;
@@ -112,16 +170,22 @@ pub fn button(self: *Bar, server: *anyopaque, code: u32, pressed: bool, app: *@i
         self.dirty = true;
         return 0;
     }
+    if (menu == .window_menu) {
+        self.window_menu.button(server, code, pressed);
+        self.layoutMenu();
+        self.dirty = true;
+        return 0;
+    }
     const primary = 0x110;
     const secondary = 0x111;
     const middle = 0x112;
     if (code == secondary) {
-        if (menu == .window_menu and pressed) self.dismiss();
         if (menu != .none or !pressed) return 0;
         for (self.chips.items) |chip| {
             if (chip.id != self.hover or chip.box.width <= 0) continue;
             self.pressed = 0;
-            if (self.window_menu.show(server, chip.id, self.outputBox(chip.box), self.work, null)) {
+            const box = self.outputBox(chip.box);
+            if (self.window_menu.show(server, chip.id, .{ .x = self.pointer_x, .y = box.y + @divTrunc(box.height, 2) }, self.position, self.work, null)) {
                 self.layoutMenu();
                 self.dirty = true;
             }
@@ -136,11 +200,22 @@ pub fn button(self: *Bar, server: *anyopaque, code: u32, pressed: bool, app: *@i
         self.dirty = true;
         return 0;
     }
+    // Like Classic, request a polite close on the chip's middle press.
+    // The seat claims the matching release and validates this is its first
+    // button. Do not send a close from a stale hover or over a popup.
+    if (code == middle) {
+        if (!pressed or menu != .none or !self.visible or self.pressed != 0 or
+            self.notices.pointer != null or self.notices.pressed != null or
+            targetAt(self, self.pointer[0], self.pointer[1]) != self.hover) return 0;
+        for (self.chips.items) |chip| {
+            if (chip.id == self.hover and chip.box.width > 0 and chip.box.height > 0) return chip.id;
+        }
+        return 0;
+    }
     if (code != primary) return 0;
     if (menu != .none or self.notices.pointer != null or self.notices.pressed != null) {
         switch (menu) {
-            .picker, .emoji, .tray => return 0,
-            .window_menu => self.window_menu.button(server, pressed),
+            .picker, .emoji, .tray, .window_menu => return 0,
             .workspace_menu => self.workspace_selection = self.workspace_menu.button(pressed),
             .transfers => {
                 if (pressed and self.transfers.pointer == null) self.transfers.dismiss() else if (self.transfer_model) |model| self.transfer_intent = self.transfers.button(model, pressed);
@@ -170,6 +245,9 @@ pub fn button(self: *Bar, server: *anyopaque, code: u32, pressed: bool, app: *@i
     const last = self.pressed;
     self.pressed = if (pressed) self.hover else 0;
     self.dirty = true;
+    if (pressed) for (self.chips.items) |chip| {
+        if (chip.id == self.hover) self.chip_drag = .{ .id = chip.id, .x = self.pointer[0], .y = self.pointer[1] };
+    };
     if (pressed or last != self.hover) return 0;
     if (last == capture_folder_id) {
         if (self.capture_history) |history| if (history.path()) |path| {
@@ -187,6 +265,11 @@ pub fn button(self: *Bar, server: *anyopaque, code: u32, pressed: bool, app: *@i
         if (self.recording_status != .idle) {
             if (self.recording) |rec| rec.stop();
         } else native.desktop_stop_capture(server);
+        return 0;
+    }
+    if (last == show_desktop_id) {
+        _ = self.peek.end();
+        _ = native.desktop_show_desktop(server);
         return 0;
     }
     if (last == workspace_id) {
@@ -279,4 +362,35 @@ pub fn openPower(self: *Bar) void {
     self.power_menu.show();
     self.layoutMenu();
     self.dirty = true;
+}
+
+test "middle press returns only the actual visible taskbar chip" {
+    const t = @import("std").testing;
+    var bar: Bar = .{ .visible = true, .box = .{ .y = 100, .width = 500, .height = 36 } };
+    defer bar.chips.deinit(t.allocator);
+    try bar.chips.append(t.allocator, .{ .id = 7, .box = .{ .x = 50, .width = 100, .height = 36 }, .title = "", .app_id = "", .active = false, .minimized = false });
+    var app: @import("../desktop/app.zig").App = undefined;
+    var server: u64 = 0;
+    bar.pointer = .{ 80, 118 };
+    bar.hover = 7;
+    try t.expectEqual(@as(u64, 7), button(&bar, &server, 0x112, true, &app));
+    try t.expectEqual(@as(u64, 0), button(&bar, &server, 0x112, false, &app));
+    try t.expect(bar.chip_drag == null and bar.pressed == 0);
+    // The preview takes the press before the chip.
+    bar.chip_preview.shown = 7;
+    bar.chip_preview.over = true;
+    try t.expectEqual(@as(u64, 0), button(&bar, &server, 0x112, true, &app));
+    try t.expectEqual(@as(u64, 0), button(&bar, &server, 0x112, false, &app));
+    bar.chip_preview.cancel();
+    // A stale hovered id, a hidden bar and a control occupying that
+    // location are all refused, even if the chip still exists in the list.
+    bar.pointer = .{ 350, 118 };
+    try t.expectEqual(@as(u64, 0), button(&bar, &server, 0x112, true, &app));
+    bar.pointer = .{ 80, 118 };
+    bar.visible = false;
+    try t.expectEqual(@as(u64, 0), button(&bar, &server, 0x112, true, &app));
+    bar.visible = true;
+    bar.volume_box = .{ .x = 50, .width = 100, .height = 36 };
+    bar.hover = volume_id;
+    try t.expectEqual(@as(u64, 0), button(&bar, &server, 0x112, true, &app));
 }

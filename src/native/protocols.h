@@ -5,6 +5,8 @@
 #include "color-management-server.h"
 #include "single-pixel-buffer-server.h"
 #include "alpha-modifier-server.h"
+#include "tearing-control-server.h"
+#include "content-type-server.h"
 #include "../surface_transform.h"
 #include "viewporter-server.h"
 #include <time.h>
@@ -14,8 +16,14 @@
 #include "fractional-scale-server.h"
 #include "xdg-output-server.h"
 #include "ext-foreign-list-server.h"
+#include "wlr-foreign-server.h"
+#include "ext-workspace-server.h"
 #include "xdg-server.h"
+#include "server-decoration-server.h"
+#include "system-bell-server.h"
+#include "xdg-decoration-server.h"
 #include "xdg-dialog-server.h"
+#include "titlebar-tabs-server.h"
 #include "xdg-foreign-v1-server.h"
 #include "xdg-foreign-v2-server.h"
 #include <sys/random.h>
@@ -52,6 +60,7 @@ static const uint64_t NATIVE_MOD_INVALID = DRM_FORMAT_MOD_INVALID, NATIVE_MOD_LI
 #include <GLES2/gl2ext.h>
 #include "../scene_dma_image.h"
 #include "../scene_program_build.h"
+#include "gles_card_target.h"
 #include "../scene_quad.h"
 #include "../surface_transform.h"
 #elif defined(REDIWM_NATIVE_VULKAN)

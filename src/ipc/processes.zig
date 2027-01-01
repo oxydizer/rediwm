@@ -7,7 +7,7 @@ const Client = @import("server.zig").Client;
 const Server = @import("../Server.zig");
 const gpa = @import("../main.zig").gpa;
 const c = @import("c");
-const proc = @import("../system_monitor/proc.zig");
+const sampling = @import("process_sampling.zig");
 
 pub const Job = struct {
     arena: std.heap.ArenaAllocator,
@@ -35,35 +35,11 @@ pub const Job = struct {
     }
     fn run(job: *Job) void {
         defer job.unref();
-        const ticks = proc.ticksPerSecond();
-        const page = proc.pageSize();
-        const a = job.arena.allocator();
-        const first = a.alloc(?Sample, job.rows.len) catch {
+        const sample_ms = sampling.take(job.arena.allocator(), job.rows, &job.canceled) catch {
             job.complete();
             return;
         };
-        const start_ns = nowNs();
-        for (job.rows, first) |row, *sample| sample.* = readSample(row.pid);
-        if (job.rows.len > 0) {
-            var delay: c.struct_timespec = .{ .tv_sec = 0, .tv_nsec = 200_000_000 };
-            while (c.nanosleep(&delay, &delay) != 0) {
-                if (std.posix.errno(-1) != .INTR) break;
-            }
-        }
-        const elapsed = nowNs() -| start_ns;
-        job.sample_ms = @intCast(@min(elapsed / 1_000_000, std.math.maxInt(u32)));
-        for (job.rows, first) |*row, before| {
-            if (job.canceled.load(.acquire)) return;
-            const after = readSample(row.pid) orelse continue;
-            const prev = before orelse continue;
-            if (prev.start != after.start) continue;
-            row.running = true;
-            row.start_ticks = after.start;
-            if (page > 0) row.rss_bytes = std.math.mul(u64, after.rss, page) catch null;
-            if (ticks > 0 and elapsed > 0 and after.cpu >= prev.cpu)
-                row.cpu_percent = @as(f64, @floatFromInt(after.cpu - prev.cpu)) * 100 * 1_000_000_000 /
-                    (@as(f64, @floatFromInt(ticks)) * @as(f64, @floatFromInt(elapsed)));
-        }
+        job.sample_ms = sample_ms orelse return;
         job.complete();
     }
     fn complete(job: *Job) void {
@@ -72,15 +48,6 @@ pub const Job = struct {
         _ = c.write(job.fd, &one, @sizeOf(u64));
     }
 };
-
-const Sample = struct { cpu: u64, start: u64, rss: u64 };
-fn readSample(pid: i32) ?Sample {
-    var buf: [4096]u8 = undefined;
-    const stat = proc.readStat(pid, &buf) orelse return null;
-    return .{ .cpu = stat.cpu, .start = stat.start, .rss = stat.rss };
-}
-
-const nowNs = @import("platform").clock.monotonicNs;
 
 pub fn start(server: *Server, id: ?protocol.RequestId, maybe_client: ?*Client) !protocol.Response {
     const client = maybe_client orelse return .{ .err = "ClientRequired" };

@@ -4,6 +4,7 @@ const std = @import("std");
 const c = @import("native_scene");
 const wl = @import("native_resource.zig");
 const callbacks = @import("native_callbacks.zig");
+const opaque_state = @import("native_opaque.zig");
 const alloc = std.heap.c_allocator;
 const Client = wl.Client;
 const Resource = wl.Resource;
@@ -21,12 +22,14 @@ fn versionOf(resource: Resource) u32 {
 
 fn resetRole(surface: *Surface) void {
     const server = surface.server;
+    if (surface.tab_group != null) server.*.tab_host.*.unmapped.?(surface);
     if (server.*.forget_grab) |forget| forget(server.*.seat, surface);
     c.popup_close_children(surface);
     c.window_unparent(surface);
     c.wl_array_release(&surface.serials);
     c.wl_array_init(&surface.serials);
     surface.phase = c.INITIAL;
+    surface.decoration_mode = 0;
     surface.pending_window = .{};
     surface.window = .{};
     surface.debug_configure_serial = 0;
@@ -38,18 +41,25 @@ fn resetRole(surface: *Surface) void {
     surface.fullscreen_head = null;
     surface.maximized = false;
     surface.tile = 0;
+    surface.maximize_tile = 0;
     surface.automatic_box = .{};
     surface.automatic_edges = 0;
     surface.automatic_output = 0;
+    surface.strip_return = .{};
+    surface.strip_output = 0;
     surface.automatic_floating = false;
     surface.automatic_override = false;
     surface.window_rules = 0;
+    surface.always_on_top = 0;
     surface.open_focus_rule = 0;
     surface.open_rules = .{};
     surface.fullscreen = false;
     surface.minimized = false;
+    surface.desktop_hidden = false;
+    surface.desktop_focus = false;
     if (surface.map_id != 0) c.desktop_windows_changed(surface.server);
     surface.map_id = 0;
+    surface.tile_key = 0;
     surface.workspace_id = 0;
     surface.last_active = 0;
     // The Xwayland window manager still allocates these with strdup.
@@ -179,6 +189,9 @@ fn baseGone(surface: *Surface) void {
     if (@hasDecl(c, "xwm_forget")) {
         if (surface.xwayland) c.xwm_forget(surface);
     }
+    if (surface.titlebar_tabs != null) surface.server.*.tab_host.*.orphan.?(surface);
+    orphan(surface.kde_decoration);
+    surface.kde_decoration = null;
     orphan(surface.fifo);
     orphan(surface.commit_timer);
     orphan(surface.fractional);
@@ -187,6 +200,8 @@ fn baseGone(surface: *Surface) void {
     c.lock_forget(surface);
     if (surface.server.*.drag_icon == surface) surface.server.*.drag_icon = null;
     orphan(surface.alpha_modifier);
+    orphan(surface.tearing_control);
+    orphan(surface.content_type);
     if (surface.visual.mask) |mask| _ = c.pixman_image_unref(mask);
     surface.visual.mask = null;
     orphan(surface.viewport);
@@ -210,6 +225,8 @@ export fn resource_gone(resource: Resource) void {
         surface.popup = .{};
     }
     if (resource == surface.top) {
+        orphan(surface.decoration);
+        @import("native_decoration.zig").forget(surface);
         orphan(surface.dialog);
         surface.dialog = null;
         surface.modal = false;
@@ -226,6 +243,9 @@ export fn resource_gone(resource: Resource) void {
     c.rediwm_node_destroy(&surface.tree.*.node);
     c.pixman_region32_fini(&surface.input);
     c.pixman_region32_fini(&surface.pending_input);
+    opaque_state.drop(surface.opaque_region);
+    opaque_state.drop(surface.pending_opaque_region);
+    @import("native_inactive.zig").retire(surface);
     alloc.destroy(surface);
 }
 
@@ -239,7 +259,12 @@ fn destroySurface(client: Client, resource: Resource) callconv(.c) void {
 
 // Derive damage from the committed images, independently of client hints.
 fn ignoreDamage(_: Client, _: Resource, _: i32, _: i32, _: i32, _: i32) callconv(.c) void {}
-fn ignoreOpaque(_: Client, _: Resource, _: Resource) callconv(.c) void {}
+fn setOpaque(client: Client, resource: Resource, region: Resource) callconv(.c) void {
+    const surface = from(resource);
+    const requested = if (region != null) wl.owner(Region, region) else null;
+    const owned = opaque_state.clone(requested) catch return c.wl_client_post_no_memory(client);
+    _ = opaque_state.replace(&surface.pending_opaque_region, owned);
+}
 
 fn setInput(client: Client, resource: Resource, region: Resource) callconv(.c) void {
     const surface = from(resource);
@@ -284,7 +309,7 @@ const surface_requests: c.struct_wl_surface_interface = .{
     .set_buffer_scale = setScale,
     .set_buffer_transform = setTransform,
     .damage_buffer = ignoreDamage,
-    .set_opaque_region = ignoreOpaque,
+    .set_opaque_region = setOpaque,
     .set_input_region = setInput,
     .commit = commit,
 };

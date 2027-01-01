@@ -405,6 +405,9 @@ pub const CompositorConfig = struct {
     sound_theme: []const u8 = "freedesktop",
     sound_enabled: bool = true,
     sound_disabled_events: []const []const u8 = &.{},
+    /// Sounds for what happens on the desktop. The bell and `play_sound`
+    /// need only `sound_enabled`.
+    automatic_sounds: bool = false,
     /// What closing the laptop lid does; see `input/lid.zig`.
     lid_close: LidAction = .display_off,
     /// Lock before the system sleeps, however sleep was requested; logind
@@ -417,6 +420,12 @@ pub const CompositorConfig = struct {
 
     pub fn minimumZoomPercent(self: CompositorConfig) u8 {
         return @intFromFloat(std.math.clamp(@round(self.camera_zoom_min * 100), 1, 100));
+    }
+
+    /// The preference in effect: Border controls always need the compositor's
+    /// rim. The saved value stays, and applies again with Buttons.
+    pub fn otherAppChrome(self: *const CompositorConfig) @FieldType(CompositorConfig, "other_app_chrome") {
+        return if (self.window_controls == .border) .always else self.other_app_chrome;
     }
 
     pub fn windowGap(self: CompositorConfig) u32 {
@@ -609,10 +618,7 @@ pub fn default(allocator: Allocator) !Config {
 }
 
 pub fn generateDefault(io: Io, path: []const u8) !void {
-    if (std.fs.path.dirname(path)) |dir| {
-        try Io.Dir.cwd().createDirPath(io, dir);
-    }
-    try Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = default_file.source });
+    try @import("path.zig").create(std.heap.page_allocator, io, path, default_file.source);
 }
 
 pub fn loadDefault(allocator: Allocator, io: Io, environ: std.process.Environ) !Config {
@@ -634,7 +640,7 @@ pub fn loadDefault(allocator: Allocator, io: Io, environ: std.process.Environ) !
 }
 
 pub fn load(path: []const u8, allocator: Allocator, io: Io, environ: std.process.Environ) !Config {
-    const bytes = Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1 << 20)) catch |err| {
+    const bytes = @import("path.zig").read(allocator, path) catch |err| {
         log.warn("failed to read '{s}': {}", .{ path, err });
         return err;
     };
@@ -696,12 +702,6 @@ pub fn loadFromBytes(
             }
         }
     }
-    cfg.theme_config = cfg.theme;
-    if (theme_mod.resolvePath(environ)) |theme_path| {
-        overlayThemeFile(cfg.arena.allocator(), io, &cfg.theme, theme_path) catch |err| {
-            log.warn("REDIWM_THEME overlay '{s}': {}", .{ theme_path, err });
-        };
-    }
     if (cfg.theme_pack != null) {
         var section: []const u8 = "";
         var lines = std.mem.splitScalar(u8, bytes, '\n');
@@ -725,7 +725,26 @@ pub fn loadFromBytes(
         }
     }
     finishCompositor(&cfg);
+    // The final layout (including theme-pack defaults and user overrides)
+    // determines the automatic titlebar height. An explicit theme token,
+    // even one equal to an old default, always wins.
+    const pack_height = if (cfg.theme_pack) |pack| theme_mod.hasExplicitKey(pack.bytes, "chrome_height") else false;
+    applyChromeHeightDefault(&cfg, pack_height, theme_mod.hasExplicitKey(bytes, "chrome_height"));
+    cfg.theme_config = cfg.theme;
+    if (theme_mod.resolvePath(environ)) |theme_path| {
+        overlayThemeFile(cfg.arena.allocator(), &cfg.theme, theme_path) catch |err| {
+            log.warn("REDIWM_THEME overlay '{s}': {}", .{ theme_path, err });
+        };
+    }
     return cfg;
+}
+
+/// Both compositor loaders and app settings use this fallback. Keep the
+/// save baseline mode-relative so an unrelated theme save leaves it unset.
+pub fn applyChromeHeightDefault(cfg: *Config, pack_explicit: bool, user_explicit: bool) void {
+    const automatic: f32 = if (cfg.compositor.window_controls == .border) 42 else (Theme{}).chrome_height;
+    if (!pack_explicit) cfg.theme_defaults.chrome_height = automatic;
+    if (!pack_explicit and !user_explicit) cfg.theme.chrome_height = automatic;
 }
 
 const loader_parse = @import("loader_parse.zig");
@@ -761,21 +780,18 @@ fn userDarkMode(bytes: []const u8) ?bool {
     return result;
 }
 
-pub fn overlayThemeFile(allocator: Allocator, io: Io, theme: *Theme, path: []const u8) !void {
-    const bytes = try Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1 << 20));
+pub fn overlayThemeFile(allocator: Allocator, theme: *Theme, path: []const u8) !void {
+    const bytes = try @import("platform").fs.readRegular(allocator, path, 1 << 20, true);
     defer allocator.free(bytes);
     try theme_mod.overlay(allocator, theme, bytes);
 }
 
 pub fn fileExists(io: Io, path: []const u8) bool {
-    const bytes = Io.Dir.cwd().readFileAlloc(io, path, std.heap.page_allocator, .limited(1)) catch |err| switch (err) {
-        error.FileNotFound => return false,
-        else => return true,
-    };
-    std.heap.page_allocator.free(bytes);
-    return true;
+    // Opening it to see could wait for ever.
+    if (Io.Dir.cwd().statFile(io, path, .{})) |_| return true else |err| return err != error.FileNotFound;
 }
 
 test {
     _ = @import("loader_tests.zig");
+    _ = @import("file_safety_tests.zig");
 }

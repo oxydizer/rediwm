@@ -279,7 +279,8 @@ time and date (`clock_bold` and `clock_italic` in `[theme]`, or
 | `wallpaper` | unset | file in `~/.local/share/rediwm/wallpapers`, or a path |
 | `lid_close` | `"display_off"` | `display_off`, `lock`, `suspend`, `power_off`, `ignore` |
 | `lock_on_suspend` | `true` | |
-| `sound_theme`, `sound_enabled`, `sound_disabled_events` | `"freedesktop"`, `true`, `[]` | event sounds for `play_sound` and the Wayland system bell. Set `sound_disabled_events = ["bell"]` to mute the bell alone. |
+| `sound_theme`, `sound_enabled`, `sound_disabled_events` | `"freedesktop"`, `true`, `[]` | The [sound theme](https://specifications.freedesktop.org/sound-theme/latest/) for desktop events, `play_sound` and the Wayland system bell; whether anything plays at all; and events to leave out, by the names `get_sounds` lists. Set `sound_disabled_events = ["bell"]` to mute the bell alone. |
+| `automatic_sounds` | `false` | Play sounds for logging in and out, the charger and a low battery, devices plugged in and out, volume changes and new notifications. Do not disturb and the lock screen keep them silent. The bell and `play_sound` do not need it. |
 
 Drag lift uses a gentle spring around the grab point and returns smoothly on
 release. Its timing can be adjusted with `[animations.window_drag]`.

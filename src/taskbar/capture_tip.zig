@@ -1,4 +1,4 @@
-//! Tooltips for capture's symbolic buttons; the target and its bounds are
+//! Tooltips for the symbolic buttons (capture, Show Desktop); the target and its bounds are
 //! revalidated when the delay expires, including completion layout changes.
 const std = @import("std");
 const wlr = @import("wlroots");
@@ -19,6 +19,12 @@ fn info(bar: *Taskbar, target: Target) ?Info {
         },
         .capture_folder => .{ .label = @import("../capture/folders.zig").openLabel(bar.server), .anchor = (bar.captureCompletionBoxes() orelse return null).folder },
         .capture_dismiss => .{ .label = i18n.tr("Close"), .anchor = (bar.captureCompletionBoxes() orelse return null).dismiss },
+        .show_desktop => .{ .label = if (@import("../show_desktop.zig").active(bar.server)) i18n.tr("Show windows") else i18n.tr("Show desktop"), .anchor = area: {
+            var area = @import("pointer.zig").lipBox(bar);
+            area.x += bar.box.x;
+            area.y += bar.box.y;
+            break :area area;
+        } },
         else => return null,
     };
     if (bar.position.vertical()) {

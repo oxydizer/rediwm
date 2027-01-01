@@ -11,30 +11,7 @@ const gpa = @import("../main.zig").gpa;
 
 pub fn services(server: *Server, a: std.mem.Allocator) !protocol.Response {
     const client = server.getSystemd() catch return .{ .err = "ServicesUnavailable" };
-    client.lease();
-    if (!client.busy() and !client.awaitingList() and !client.analyzed) client.analyze();
-    const units = client.snapshot.units.items;
-    const result = try a.alloc(protocol.ServiceData, units.len);
-    for (units, result) |unit, *row| row.* = .{
-        .name = unit.name,
-        .description = unit.description,
-        .active = unit.active,
-        .sub = unit.sub,
-        .startup = unit.startup,
-        .trigger = unit.trigger,
-        .activation_us = unit.time_us,
-        .editable = unit.editable(),
-    };
-    return .{ .ok = .{ .services = .{
-        .available = client.available(),
-        .loading = client.awaitingList() or client.loading,
-        .analyzing = client.analyzing,
-        .timing_available = client.analyzed,
-        .action_pending = client.action_pending,
-        .boot_us = client.boot_us,
-        .status = client.status(),
-        .services = result,
-    } } };
+    return @import("service_state.zig").answer(client, a);
 }
 
 pub fn wallpaper(server: *Server, a: std.mem.Allocator) !protocol.Response {

@@ -144,6 +144,7 @@ fn down(data: Data, _: Parent, _: u32, time: u32, _: ?*c.struct_wl_surface, id: 
     const server: *c.struct_server = touch.server;
     server.seat.*.start_tap = 0;
     c.idle_activity(server.seat);
+    c.desktop_peek_end(server);
     // An unsupported touch opener must not click through a just-retired
     // XDG window menu or switcher. Ordinary taskbar touch behavior is unchanged.
     if (server.seat.*.switcher.count != 0 or server.seat.*.switcher_pointer_grab or server.seat.*.xdg_menu_target != 0 or server.seat.*.xdg_menu_opener_grab) {

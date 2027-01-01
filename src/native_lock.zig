@@ -138,6 +138,8 @@ fn engage(server: *Server, origin: c.enum_lock_origin) void {
     const host = server.desktop_input;
     host.*.announce_lock.?(host.*.context, true);
     server.locker = &server.guard;
+    if (comptime @hasDecl(@import("root"), "Host"))
+        @import("native_auto_layout.zig").cancelInvisibleSlides(server);
     if (server.clipboard_access_changed) |notify| notify(server.seat);
     c.desktop_stop_capture(server);
     server.lock_epoch +%= 1;

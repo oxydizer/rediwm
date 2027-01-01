@@ -23,14 +23,8 @@ fn liveOptional(restore: ?format.Geometry) ?Top.RestoreGeometry {
 pub fn nodes(a: std.mem.Allocator, list: *std.ArrayList(format.Node), node: *const layout.Node) !void {
     try model.flatten(format.Node, a, list, node);
 }
-pub fn columns(a: std.mem.Allocator, strip: *const @import("scroll_layout.zig").Strip) ![]const format.Column {
-    const result = try a.alloc(format.Column, strip.columns.items.len);
-    for (strip.columns.items, result) |column, *out| {
-        const members = try a.alloc(format.ColumnMember, column.cells.items.len);
-        for (column.cells.items, members) |cell, *member| member.* = .{ .id = cell.member.key.id, .weight = cell.weight };
-        out.* = .{ .width = column.width, .members = members };
-    }
-    return result;
+pub fn columns(a: std.mem.Allocator, strip: *const scroll.Strip) ![]const format.Column {
+    return model.columnsOf(format.Column, format.ColumnMember, a, strip);
 }
 pub fn save(server: *Server, path: []const u8, last_hash: ?*?u64) !void {
     if (server.greeter_mode or !server.world.workspaces.active) return;
@@ -111,20 +105,7 @@ pub fn snapshot(server: *Server, allocator: std.mem.Allocator) ![]u8 {
     return format.stringify(allocator, saved);
 }
 
-pub fn writeSnapshot(io: std.Io, path: []const u8, bytes: []const u8, last_hash: ?*?u64) !void {
-    const hash = std.hash.Wyhash.hash(0, bytes);
-    if (last_hash) |last| if (last.* == hash) return;
-    if (std.fs.path.dirname(path)) |dir| try std.Io.Dir.cwd().createDirPath(io, dir);
-    const temporary = try std.fmt.allocPrint(std.heap.c_allocator, "{s}.tmp", .{path});
-    defer std.heap.c_allocator.free(temporary);
-    const file = try std.Io.Dir.cwd().createFile(io, temporary, .{ .permissions = .fromMode(0o600) });
-    defer file.close(io);
-    defer std.Io.Dir.cwd().deleteFile(io, temporary) catch {};
-    try file.writeStreamingAll(io, bytes);
-    try file.sync(io);
-    try std.Io.Dir.rename(.cwd(), temporary, .cwd(), path, io);
-    if (last_hash) |last| last.* = hash;
-}
+pub const writeSnapshot = @import("config_runtime/layout_file.zig").write;
 
 pub const Restore = struct {
     parsed: std.json.Parsed(format.Saved),
