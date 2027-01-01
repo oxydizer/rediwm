@@ -361,6 +361,15 @@ Start menu cog. It's a normal window covering display modes, scale, night
 light, input, audio, appearance, shortcuts and the desktop canvas. Changes are
 written to the config and your comments stay intact.
 
+### Event sound themes
+
+Open Settings → Audio → Event sounds, then select Enterprise LCARS, Glass
+Marbles, Machined Steel ASMR, or Walnut & Felt. All four are bundled with RediWM
+and include all current event sounds. The supplied themes declare a CC0 license;
+each pack includes its license and provenance. You can keep using a system theme
+such as freedesktop, or choose a different installed theme. Extra cues in the
+bundled themes do not play automatically unless RediWM supports the event.
+
 ## Locking
 
 - The lock screen covers every output. Escape clears the field and never

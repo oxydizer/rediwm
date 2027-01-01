@@ -147,6 +147,29 @@ for pack in "$release_dir"/share/rediwm/themes/*/; do
     rm -rf "${datadir}/rediwm/themes/$name"
     mv -T "${datadir}/rediwm/themes/.$name-new" "${datadir}/rediwm/themes/$name"
 done
+# Bundled sound themes. Only the four known packs and regular WAV files belong
+# here; preserve every other installed theme and any unrelated files.
+for name in enterprise-lcars glass-marbles machined-steel-asmr walnut-felt; do
+    pack="$release_dir/share/sounds/$name"
+    [ -d "$pack/stereo" ] && [ ! -L "$pack" ] && [ ! -L "$pack/stereo" ] || {
+        echo "Missing or unsafe bundled sound theme: $name" >&2; exit 1;
+    }
+    for directory in "${datadir}/sounds" "${datadir}/sounds/$name" "${datadir}/sounds/$name/stereo"; do
+        [ ! -L "$directory" ] || { echo "Unsafe sound theme destination: $directory" >&2; exit 1; }
+        install -d -m755 "$directory"
+    done
+    for file in index.theme LICENSE README.md; do
+        [ -f "$pack/$file" ] && [ ! -L "$pack/$file" ] || exit 1
+        install -Dm644 "$pack/$file" "${datadir}/sounds/$name/$file"
+    done
+    for cue in "$pack"/stereo/*.wav; do
+        file=${cue##*/}
+        stem=${file%.wav}
+        case "$stem" in ''|*[!a-z0-9-]*) echo "Invalid sound filename: $file" >&2; exit 1 ;; esac
+        [ -f "$cue" ] && [ ! -L "$cue" ] || exit 1
+        install -Dm644 "$cue" "${datadir}/sounds/$name/stereo/$file"
+    done
+done
 # Plymouth splash themes (rediwm-<theme>). Plymouth looks only in its own
 # datadir, whatever rediwm's prefix; select one with plymouth-set-default-theme.
 for splash in "$release_dir"/share/plymouth/themes/rediwm-*/; do

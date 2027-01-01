@@ -168,6 +168,7 @@ CURSORS = {
     "phinger-cursors-neumorph-dark", "phinger-cursors-neumorph-light",
     "phinger-cursors-neumorph-light-left", "phinger-neumorph-dark-left-inverted-hybrid",
 }
+SOUND_THEMES = {"enterprise-lcars", "glass-marbles", "machined-steel-asmr", "walnut-felt"}
 FIXED = DM_FILES | {
     PREFIX + "/share/mime/packages/rediwm-theme.xml",
     PREFIX + "/share/xdg-desktop-portal/rediwm-portals.conf",
@@ -188,6 +189,7 @@ INSTALLERS = {
     "4a57159ea30753856443eb10580f6f0c553af4b559f0d2b78d4d6d810deeae7d",
     "98fbbf655c6bb3d61384e50eb7ab1be3b62da17285bb9e22cd035d0a6d6ab289",
     "6cc3128cc7a8d4dfc60df1f8c65c18f7022593142af04daeb8b6f1c1a3b54427",
+    "5855acdc0c7cff1300502a0955dfc26b431af4f1878d1a522efa8387561bab32",
 }
 
 
@@ -212,6 +214,12 @@ def allowed(path):
     ):
         if re.fullmatch(pattern, path):
             return True
+    sound_root = PREFIX + "/share/sounds/"
+    if path.startswith(sound_root):
+        theme, sep, entry = path[len(sound_root):].partition("/")
+        return bool(sep and theme in SOUND_THEMES and
+                    (entry in ("index.theme", "LICENSE", "README.md") or
+                     re.fullmatch(r"stereo/[a-z0-9-]+\.wav", entry)))
     trees = [PREFIX + "/lib/rediwm/", PREFIX + "/share/licenses/rediwm/"]
     trees += [PREFIX + "/share/rediwm/" + d + "/" for d in
               ("wallpapers", "shell-integration", "themes")]
