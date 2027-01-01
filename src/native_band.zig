@@ -1278,12 +1278,14 @@ fn hitPast(server: *c.struct_server, x: f64, y: f64, moved: ?*Surface) ?Hit {
             // As in Classic a tile is resized from the gap beside it. The gap
             // is all it has: its reach must not cover a neighbor's controls.
             const tiled = s.automatic_box.width != 0 and s.tile == 0 and !s.maximized and !s.fullscreen;
-            if (!floating(s) and !tiled) continue;
+            const manual = installed and !s.maximized and !s.fullscreen and (s.tile == 1 or s.tile == 2);
+            if (!floating(s) and !tiled and !manual) continue;
             if (tiled) {
                 const gap = seams.reach(s, band_resize.windowGap(server));
                 if (fx < -gap or fy < -gap or fx >= @as(f64, @floatFromInt(b.width)) + gap or fy >= @as(f64, @floatFromInt(b.height)) + gap) continue;
             }
             const flags = band_resize.flags(fx, fy, b, st.depth(), st.header, true);
+            if (manual and !band_resize.inInnerGap(s, b, fx, flags)) continue;
             if (flags != 0) return .{ .surface = s, .slot = .center, .resize_edges = flags, .outer_reach = true, .seam = tiled and seams.at(s, x, y) != null };
             continue;
         }

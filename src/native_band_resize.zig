@@ -23,3 +23,14 @@ pub fn innerEdge(s: *c.struct_surface, box: Box, depth: i32, header: i32, x: f64
     if (!@import("desktop_model").magnetic.zeroGapInnerRim(left, windowGap(s.server), box, depth, header, x, y)) return 0;
     return if (left) c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT else c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT;
 }
+
+/// Only the opposing edge can claim the gap beside a manual half.
+/// A corner or the painted rim of the next window keeps its own input.
+pub fn inInnerGap(s: *c.struct_surface, box: Box, x: f64, edges: u32) bool {
+    const gap: f64 = @floatFromInt(windowGap(s.server));
+    const width: f64 = @floatFromInt(box.width);
+    return if (s.tile == 1)
+        edges == c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT and x >= width and x < width + gap
+    else
+        edges == c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT and x >= -gap and x < 0;
+}
