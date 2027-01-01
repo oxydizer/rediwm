@@ -572,7 +572,7 @@ pub fn build(b: *std.Build) void {
             .install_dir = .lib,
             .install_subdir = "rediwm",
         });
-        for ([_]*std.Build.Step.Compile{ compositor, files, images, share_picker, pdf, editor, monitor, app.logs, calculator, widget_factory, theme_editor, settings, clock, app.fonts, app.flow, app.drop, rediterm, theme_helper, video.executable, recorder }) |exe|
+        for ([_]*std.Build.Step.Compile{ compositor, files, images, share_picker, pdf, editor, monitor, app.logs, calculator, app.paint, widget_factory, theme_editor, settings, clock, app.fonts, app.flow, app.drop, rediterm, theme_helper, video.executable, recorder }) |exe|
             exe.root_module.addRPathSpecial("$ORIGIN/../lib/rediwm");
     }
     data.add(ctx);
@@ -620,6 +620,7 @@ pub fn build(b: *std.Build) void {
     const build_native_open_fixture = b.step("build-native-file-launch-fixture", "Build native file launcher and private-bus test fixture");
     build_native_open_fixture.dependOn(&install_native_open_probe.step);
     build_native_open_fixture.dependOn(&native_open_fixture.step);
+    zig_tests.test_step.dependOn(app.paint_test);
     const run_key_file_tests = b.addRunArtifact(b.addTest(.{ .root_module = key_file_mod }));
     b.step("test-key-file", "Test INI, desktop entries and MIME associations").dependOn(&run_key_file_tests.step);
     zig_tests.test_step.dependOn(&run_key_file_tests.step);

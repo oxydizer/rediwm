@@ -5,12 +5,37 @@ const std = @import("std");
 const layout = @import("../layout.zig");
 const Widget = layout.Widget;
 
+/// Full cell bounds, without the paint-only highlight insets.
+pub const Geometry = struct {
+    bounds: @import("../paint.zig").ClipRect,
+    count: usize,
+    cell_width: f32,
+
+    pub fn cell(self: Geometry, index: usize) @import("../paint.zig").ClipRect {
+        std.debug.assert(index < self.count);
+        return .{
+            .x = self.bounds.x + self.cell_width * @as(f32, @floatFromInt(index)),
+            .y = self.bounds.y,
+            .w = self.cell_width,
+            .h = self.bounds.h,
+        };
+    }
+};
+
+pub fn geometry(widget: *const Widget, count: usize) Geometry {
+    return .{
+        .bounds = .{ .x = widget.computed_x, .y = widget.computed_y, .w = widget.computed_width, .h = widget.computed_height },
+        .count = count,
+        .cell_width = if (count == 0) 0 else widget.computed_width / @as(f32, @floatFromInt(count)),
+    };
+}
+
 pub fn indexAt(widget: *const Widget, pointer_x: f32) ?usize {
     const data = widget.kind.segmented;
-    if (data.labels.len == 0 or widget.computed_width <= 0) return null;
-    const cell_w = widget.computed_width / @as(f32, @floatFromInt(data.labels.len));
-    const rel = pointer_x - widget.computed_x;
-    const index = std.math.clamp(@divFloor(rel, cell_w), 0, @as(f32, @floatFromInt(data.labels.len - 1)));
+    const g = geometry(widget, data.labels.len);
+    if (g.count == 0 or g.cell_width <= 0) return null;
+    const rel = pointer_x - g.bounds.x;
+    const index = std.math.clamp(@divFloor(rel, g.cell_width), 0, @as(f32, @floatFromInt(g.count - 1)));
     return @intFromFloat(index);
 }
 
@@ -113,4 +138,25 @@ test "disabled segments reject pointers, skip keyboard navigation, and cannot ch
     selectRelative(&widget, false, true);
     try std.testing.expectEqual(@as(usize, 1), widget.kind.segmented.selected);
     try std.testing.expectEqual(@as(usize, 2), Recorder.calls);
+}
+
+test "segmented cell geometry matches input at fractional boundaries" {
+    const widget = Widget{
+        .computed_x = 4.25,
+        .computed_y = 9,
+        .computed_width = 91.5,
+        .computed_height = 20,
+        .kind = .{ .segmented = .{ .labels = &.{ "S", "M", "L" }, .selected = 0, .on_change = struct {
+            fn call(_: ?*anyopaque, _: usize, _: usize) void {}
+        }.call } },
+    };
+    const g = geometry(&widget, 3);
+    const middle = g.cell(1);
+    try std.testing.expectEqual(@as(f32, 34.75), middle.x);
+    try std.testing.expectEqual(@as(f32, 30.5), middle.w);
+    for (0..g.count) |i| {
+        const box = g.cell(i);
+        try std.testing.expectEqual(@as(?usize, i), indexAt(&widget, box.x));
+        try std.testing.expectEqual(@as(?usize, i), indexAt(&widget, box.x + box.w / 2));
+    }
 }

@@ -134,6 +134,11 @@ fn lookupScoped(cfg: icon_theme.Config, io: Io, icon_name: []const u8, size_px: 
 
     const found = (if (pack_only) try icon_theme.findPack(gpa, io, cfg, icon_name) else try icon_theme.find(gpa, io, cfg, icon_name, size_px)) orelse {
         if (!pack_only and std.mem.eql(u8, icon_name, ui.shell_icons.settings_icon_name)) return builtinPng(ui.shell_icons.settings_icon_png, size_px);
+        if (!pack_only and std.mem.eql(u8, icon_name, ui.shell_icons.paint_icon_name)) {
+            if (size_px <= 0) return null;
+            const pixels = ui.svg.rasterize(gpa, ui.shell_icons.paint_icon_svg, @intCast(size_px)) catch return null;
+            return .{ .pixels = pixels, .size = size_px };
+        }
         return null;
     };
     defer gpa.free(found.path);

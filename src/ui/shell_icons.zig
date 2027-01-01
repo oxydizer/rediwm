@@ -149,6 +149,8 @@ pub const redi_logo = @embedFile("redi-logo");
 /// active pack nor an installed icon theme has one.
 pub const settings_icon_png = @embedFile("rediwm-settings-icon");
 pub const settings_icon_name = "rediwm-settings";
+pub const paint_icon_svg = @embedFile("rediwm-paint-icon");
+pub const paint_icon_name = "rediwm-paint";
 
 pub const Mask = struct {
     alpha: []u8,

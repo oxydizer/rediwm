@@ -62,6 +62,8 @@ done
 [ -f /usr/local/share/applications/rediwm-calculator.desktop ] || die "the Calculator launcher is missing"
 [ -f /usr/local/share/applications/rediwm-logs.desktop ] || die "the RediLogs launcher is missing"
 [ -f /usr/local/share/icons/hicolor/scalable/apps/rediwm-calculator.svg ] || die "the Calculator icon is missing"
+[ -f /usr/local/share/applications/rediwm-paint.desktop ] || die "the Paint launcher is missing"
+[ -f /usr/local/share/icons/hicolor/scalable/apps/rediwm-paint.svg ] || die "the Paint icon is missing"
 [ -f /usr/local/share/icons/hicolor/256x256/apps/rediwm-logs.png ] || die "the RediLogs icon is missing"
 [ -f /usr/local/share/applications/rediwm-flow.desktop ] || die "the RediFlow launcher is missing"
 [ -f /usr/local/share/icons/hicolor/scalable/apps/rediwm-flow.svg ] || die "the RediFlow icon is missing"
