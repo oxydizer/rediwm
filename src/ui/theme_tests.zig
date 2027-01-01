@@ -182,6 +182,13 @@ test "floating taskbar tokens check their ranges and sit outside the radius pres
     }
     // A preset rescales window radii; the taskbar's own corner is neither
     // reset by it nor stops the preset from being recognized.
+    applyRadiusPreset(&t, .square);
+    try std.testing.expectEqual(@as(f32, 0), t.radius_lg);
+    try std.testing.expectEqual(@as(f32, 22), t.taskbar_radius);
+    try std.testing.expectEqual(RadiusPreset.square, radiusPreset(t).?);
+    applyRadiusPreset(&t, .sharp);
+    try std.testing.expectEqual(@as(f32, 4), t.radius_lg);
+    try std.testing.expectEqual(RadiusPreset.sharp, radiusPreset(t).?);
     applyRadiusPreset(&t, .round);
     try std.testing.expectEqual(@as(f32, 22), t.taskbar_radius);
     try std.testing.expectEqual(RadiusPreset.round, radiusPreset(t).?);

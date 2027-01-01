@@ -5396,6 +5396,10 @@ msgstr "Запустить"
 msgid "Speed"
 msgstr "Скорость"
 
+#: src/control_center/sections/appearance.zig
+msgid "Square"
+msgstr "Прямые"
+
 #: src/control_center/sections/users.zig
 msgid "Standard"
 msgstr "Стандартный"

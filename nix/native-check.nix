@@ -216,10 +216,10 @@ stdenv.mkDerivation {
       REDIWM_TEST_BACKEND=clint REDIWM_TEST_RENDERER=pixman \
         REDIWM_TEST_CLINT_BINARY="$PWD/zig-out/native-settings-ci/bin/rediwm-native-desktop" \
         python3 tests/native_scene/ipc_suite_smoke.py
-      # Compare the experimental round-maximized arm with the unchanged baseline.
+      # Verify square and rounded maximized frames from the actual theme radius.
       REDIWM_TEST_BACKEND=clint REDIWM_TEST_RENDERER=pixman \
         REDIWM_TEST_CLINT_BINARY="$PWD/zig-out/native-settings-ci/bin/rediwm-native-desktop" \
-        python3 tests/native_scene/window_outline.py rounding_a rounding_b focus_outline
+        python3 tests/native_scene/window_outline.py maximized_square maximized_rounded focus_outline
       # One live-client regression combines delayed content, fractional opacity
       # and an enlarged viewport with an unpainted edge. Reuse the same binary.
       REDIWM_TEST_BACKEND=clint REDIWM_TEST_RENDERER=pixman \

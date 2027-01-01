@@ -269,7 +269,8 @@ Images follow saved colors and sizes; PDF and Editor load them at start.
 **Radius.** The frame radius is the numeric `radius_lg`; the legacy
 `[compositor].border_radius` applies only when the theme omits it. Appearance's
 Radius presets write every numeric radius token: Default restores the built-in
-radii, Sharp caps them at 4 px, Round uses 1.3 times the defaults. Individual
+radii, Square sets them to zero, Sharp caps them at 4 px, Round uses 1.3 times the defaults.
+Maximized windows follow the selected window radius; true fullscreen remains square. Individual
 radii stay editable and the presets leave `taskbar_radius` alone. Cursor styling
 is `[input].cursor_theme` and `cursor_size`; animation belongs in `[animations]`.
 
@@ -286,7 +287,7 @@ outline fits any size. For example
 cuts the corners and steps the top edge down for its last 160 px. Ring, shadow,
 glass and pointer picking follow the outline. An unparseable outline is refused
 at load; one that crosses itself at a window's size (narrower than its notches)
-falls back to the rounded rectangle, as do maximized and fullscreen windows.
+falls back to the configured rounded rectangle, as do maximized windows. True fullscreen remains square.
 `window_top_band` (color) and `window_top_band_height` (px, 0 = none) paint a
 strip along the top of the titlebar, clipped by the shape. Titlebar icon, title,
 controls and the tab strip's right end keep in from slanted or cut ends over the

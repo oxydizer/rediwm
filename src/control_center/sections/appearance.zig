@@ -144,7 +144,7 @@ pub const dock_radius_max: f32 = 48;
 
 pub const font_values = [3]f32{ 12, 13, 14 };
 pub const font_labels = [_]i18n.Message{ i18n.msg("Small"), i18n.msg("Medium"), i18n.msg("Large") };
-pub const radius_labels = [_]i18n.Message{ i18n.msg("Sharp"), i18n.msg("Default"), i18n.msg("Round") };
+pub const radius_labels = [_]i18n.Message{ i18n.msg("Square"), i18n.msg("Sharp"), i18n.msg("Default"), i18n.msg("Round") };
 pub const shadow_size_values = [3]f32{ 0, 16, 32 };
 pub const shadow_alpha_values = [3]f32{ 0, 0.28, 0.45 };
 pub const shadow_labels = [_]i18n.Message{ i18n.msg("None"), i18n.msg("Soft"), i18n.msg("Strong") };

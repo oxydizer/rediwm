@@ -9687,6 +9687,10 @@ msgstr "Spotify 本地发现"
 msgid "Spread all canvas windows into a grid, including minimized windows. On a scrolling workspace, show its whole strip."
 msgstr "将画布上的所有窗口（包括最小化的窗口）展开为网格。在滚动工作区中，显示其整个长条。"
 
+#: src/control_center/sections/appearance.zig
+msgid "Square"
+msgstr "直角"
+
 #: src/control_center/sections/users.zig
 msgid "Standard"
 msgstr "标准"

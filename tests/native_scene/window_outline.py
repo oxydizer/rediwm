@@ -68,7 +68,7 @@ def shape(desk: Chrome):
     desk.click(x + 60, y + h - 100)
     assert desk.focused() == a
 
-    # A half keeps the outline, a maximized window has none.
+    # A half keeps the polygon; a maximized frame keeps only the radius.
     desk.click(*desk.rim(a, "right"))
     half = desk.settle()
     assert half[a]["placement"] == "manual"
@@ -79,7 +79,7 @@ def shape(desk: Chrome):
     desk.click(*desk.rim(a, "top"))
     x, y, w, h = desk.frame(a)
     picture = shot(desk)
-    assert close(picture.getpixel((x + 30, y + h - 100)), red) and close(picture.getpixel((x, y)), WHITE), "a maximized frame is square"
+    assert close(picture.getpixel((x + 30, y + h - 100)), red) and close(picture.getpixel((x + w // 2, y)), WHITE), "a maximized frame has no polygon notch"
     desk.click(*desk.rim(a, "top"))
     shaped(desk, shot(desk), a, red, behind)
 
@@ -105,7 +105,7 @@ def controls(desk: Chrome):
 
 
 def maximized_rounding(desk: Chrome, enabled: bool):
-    """A and B change only the maximized frame, not its size or fullscreen."""
+    """The selected window radius changes corners, not size or fullscreen."""
     desk.ipc.wait_for("wallpaper_presented", timeout_ms=10000)
     before = shot(desk)
     a = desk.window("round-max", RED, 200, 130)
@@ -132,11 +132,11 @@ def maximized_rounding(desk: Chrome, enabled: bool):
         assert close(screen.getpixel(p), client), ("true fullscreen corner", p, screen.getpixel(p), client)
 
 
-def rounding_a(desk):
+def maximized_square(desk):
     maximized_rounding(desk, False)
 
 
-def rounding_b(desk):
+def maximized_rounded(desk):
     maximized_rounding(desk, True)
 
 
@@ -171,11 +171,10 @@ if __name__ == "__main__":
                 run(*case, env_extra={"WLR_RENDERER": os.environ.get("REDIWM_TEST_RENDERER", "pixman")})
             else:
                 run(*case)
-    for case, enabled in ((rounding_a, False), (rounding_b, True)):
+    for case, radius in ((maximized_square, 0), (maximized_rounded, 10)):
         if len(sys.argv) < 2 or case.__name__ in sys.argv[1:]:
             # Use the same rounded rectangle theme, not an arbitrary polygon.
             with tempfile.TemporaryDirectory(prefix="clint-round-max-") as directory:
                 wall = Path(directory) / "wall.png"
                 Image.new("RGB", (32, 32), (216, 32, 176)).save(wall)
-                run(case, "classic", "border", f'wallpaper = "{wall}"\n' + THEME % "",
-                    env_extra={"REDIWM_NATIVE_ROUNDED_MAXIMIZED": "1" if enabled else "0"})
+                run(case, "classic", "border", f'wallpaper = "{wall}"\n' + THEME % "" + f"radius_lg = {radius}\n")

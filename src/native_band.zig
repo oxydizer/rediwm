@@ -65,18 +65,6 @@ const Style = struct {
 /// mode of the client's last commit.
 const Stage = enum { offered, committed };
 
-// Bundle 11 A/B experiment; leave Classic and true fullscreen unchanged.
-// Read once per compositor process, not for each painted frame.
-var rounded_maximized: ?bool = null;
-fn roundMaximized() bool {
-    if (!installed) return false;
-    if (rounded_maximized == null) {
-        const env = c.getenv("REDIWM_NATIVE_ROUNDED_MAXIMIZED");
-        rounded_maximized = env != null and std.mem.eql(u8, std.mem.span(@as([*:0]const u8, @ptrCast(env))), "1");
-    }
-    return rounded_maximized.?;
-}
-
 fn style(s: *Surface, stage: Stage) ?Style {
     return if (s.fullscreen) null else nonFullscreenStyle(s, stage);
 }
@@ -945,10 +933,9 @@ pub fn sync(s: *Surface) bool {
     // its gap/feather strips are rectangular until both clients acquire.
     const ack = s.window.ack;
     const frame_state = ui.window_shape.FrameState.fromFlags(ack.state == c.XDG_TOPLEVEL_STATE_MAXIMIZED, ack.state == c.XDG_TOPLEVEL_STATE_FULLSCREEN);
-    // In the B arm, reuse rounded windowed geometry, not custom polygons.
-    // The actual placement, resize eligibility and true fullscreen do not change.
-    const radius_state = if (frame_state == .maximized and roundMaximized()) ui.window_shape.FrameState.windowed else frame_state;
-    const inner_radius = radius_state.cornerRadius(tokens.radius, density(s));
+    // Maximized follows the configured radius; true fullscreen and the
+    // maximized polygon policy remain separate.
+    const inner_radius = frame_state.cornerRadius(tokens.radius, density(s));
     const rounded = if (placement == null or placement.?.shaped) band_raster.concentricRadius(client.width, client.height, d, inner_radius) else 0;
     // A polygon stays through a pair resize, as in Classic: `syncStrips` puts
     // the gap's fill under the rings and the clip cuts it too.
