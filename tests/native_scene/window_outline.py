@@ -140,9 +140,32 @@ def rounding_b(desk):
     maximized_rounding(desk, True)
 
 
+FOCUS_THEME = 'inactive_dim = false\nother_app_chrome = "always"\nworkspace_window_chrome = true\n[theme]\nwindow_border = "#ffffff"\nworkspace_active_border = "#f6a648"\nwindow_bg = "#202020"\nborder_glow_enabled = false\nshadow = "#00000000"\n'
+FOCUS_AMBER = (246, 166, 72)
+
+
+def focus_outline(desk: Chrome):
+    """The accent follows actual focus immediately, without changing placement."""
+    a, b = desk.on(desk.screen, "focus-a", RED), desk.on(desk.screen, "focus-b", GREEN)
+    desk.settle()
+    before = {wid: desk.frame(wid) for wid in (a, b)}
+    for focused, other in ((a, b), (b, a)):
+        x, y, w, h = before[focused]
+        desk.point(x + w // 2, y + h // 2)
+        desk.ipc.focus_window(focused)
+        desk.settle()
+        assert desk.focused() == focused
+        picture = shot(desk)
+        for wid, expected in ((focused, FOCUS_AMBER), (other, WHITE)):
+            x, y, w, _ = before[wid]
+            pixel = picture.getpixel((x + w // 2, y))
+            assert close(pixel, expected, 25), ("focus outline", wid, pixel, expected)
+        assert {wid: desk.frame(wid) for wid in (a, b)} == before, "focus changed geometry"
+
+
 if __name__ == "__main__":
     os.environ.setdefault("REDIWM_TEST_BACKEND", "clint")
-    for case in [(shape, "classic", "border", THEME % SHAPE), (controls, "classic", "buttons", THEME % SLANT)]:
+    for case in [(shape, "classic", "border", THEME % SHAPE), (controls, "classic", "buttons", THEME % SLANT), (focus_outline, "scrolling", "border", FOCUS_THEME)]:
         if len(sys.argv) < 2 or case[0].__name__ in sys.argv[1:]:
             run(*case)
     for case, enabled in ((rounding_a, False), (rounding_b, True)):
