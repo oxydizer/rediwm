@@ -40,6 +40,7 @@ pub fn Options(comptime Publication: type) type {
     return struct {
         allocator: std.mem.Allocator,
         compositor: [:0]const u8,
+        vulkan_sibling: ?[:0]const u8 = null,
         env: *std.process.Environ.Map,
         log_fd: i32,
         publication: ?*Publication,
@@ -108,7 +109,10 @@ pub fn supervise(comptime Publication: type, options: Options(Publication)) !u8 
             sys.diagnostic("cannot restart the compositor locked ({t}); ending the session", .{err});
             return 1;
         };
-        if (force_gles) {
+        // Native renderers are different executables. The wlroots-only
+        // renderer-fallback packet would poison native readiness.
+        const native_vk = options.vulkan_sibling != null and !force_gles;
+        if (force_gles and options.vulkan_sibling == null) {
             const fallback = "renderer-fallback";
             _ = sys.retry(c.sendto, .{ parent, fallback, fallback.len, std.posix.MSG.NOSIGNAL, null, 0 }) catch |err| {
                 sys.close(child);
@@ -123,7 +127,9 @@ pub fn supervise(comptime Publication: type, options: Options(Publication)) !u8 
         // This requests private reports only; it is not login authority.
         _ = options.env.swapRemove(lifecycle_reports.opt_in);
         if (secret) |relay| if (relay.active()) try options.env.put(lifecycle_reports.opt_in, "1");
-        const pid = spawn(allocator, options.compositor, options.env, child, session_log.producer, &signals.old_mask) catch |err| {
+        const executable = if (native_vk) options.vulkan_sibling.? else options.compositor;
+        if (options.vulkan_sibling != null) sys.diagnostic("native compositor launch: {s}", .{executable});
+        const pid = spawn(allocator, executable, options.env, child, session_log.producer, &signals.old_mask) catch |err| {
             sys.close(child);
             return err;
         };
@@ -161,13 +167,22 @@ pub fn supervise(comptime Publication: type, options: Options(Publication)) !u8 
                 process.close();
                 if (options.publication) |publication_value| publication_value.restore() catch |err| sys.diagnostic("activation cleanup pending: {t}", .{err});
             }
-            stopping = try waitForExit(allocator, pid, parent, process, &signals, options.publication, &locked, &renderer_state, secret);
+            stopping = try waitForExit(allocator, pid, parent, process, &signals, options.publication, &locked, &renderer_state, secret, native_vk);
         }
         if (secret_stop_failed) return 1;
         if (stopping) return 0;
         const raw = status orelse return 1;
         const crashed = std.posix.W.IFSIGNALED(raw) and std.mem.indexOfScalar(std.posix.SIG, &crash_signals, std.posix.W.TERMSIG(raw)) != null;
-        if (renderer_state.vulkan and !force_gles and (!renderer_state.ready or renderer_state.lost or crashed)) {
+        if (native_vk and (!renderer_state.ready or !renderer_state.vulkan or renderer_state.lost or crashed)) {
+            // Includes exec failure and timeout before any renderer report.
+            // Cleanup and publication restoration have completed above.
+            sys.diagnostic("native Vulkan failed, restarting locked with GLES2", .{});
+            force_gles = true;
+            locked = true;
+            continue;
+        }
+        if (options.vulkan_sibling != null and force_gles and !renderer_state.ready) return 1;
+        if (options.vulkan_sibling == null and renderer_state.vulkan and !force_gles and (!renderer_state.ready or renderer_state.lost or crashed)) {
             force_gles = true;
             continue;
         }
@@ -197,7 +212,7 @@ fn reapUnprotected(compositor: Pid, secret: ?*secret_supervision.Relay) void {
 
 /// Serves readiness handshakes and records lock reports until the compositor
 /// exits (false) or the supervisor is asked to stop (true).
-fn waitForExit(allocator: std.mem.Allocator, compositor: Pid, parent: i32, process: Handle, signals: *login_process.Signals, maybe_publication: anytype, locked: *bool, renderer_state: *RendererState, secret: ?*secret_supervision.Relay) !bool {
+fn waitForExit(allocator: std.mem.Allocator, compositor: Pid, parent: i32, process: Handle, signals: *login_process.Signals, maybe_publication: anytype, locked: *bool, renderer_state: *RendererState, secret: ?*secret_supervision.Relay, native_vk: bool) !bool {
     const readiness_deadline = sys.monotonicMs() + readiness_timeout_ms;
     const retirement = if (secret) |relay| relay.retirement else null;
     var parent_open = true;
@@ -350,6 +365,10 @@ fn waitForExit(allocator: std.mem.Allocator, compositor: Pid, parent: i32, proce
             if (maybe_publication) |target| target.retireX11() catch |err|
                 sys.diagnostic("Xwayland activation cleanup failed: {t}", .{err});
             continue;
+        }
+        if (native_vk and (!renderer_state.vulkan or renderer_state.lost)) {
+            sys.diagnostic("refusing native readiness without Vulkan startup confirmation", .{});
+            return false;
         }
         // Invalidate the previous authority and enqueue its lock before any
         // publication mutation, not after the new environment is visible.

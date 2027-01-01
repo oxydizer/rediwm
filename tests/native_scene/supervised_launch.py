@@ -29,14 +29,12 @@ if hasattr(socket, "SO_PEERCRED"):
     assert pid == os.getppid() and uid == os.getuid()
 channel.settimeout(10)
 locked = False if first else channel.recv(32) == b"lock"
-channel.send(json.dumps({
-    "WAYLAND_DISPLAY": "native-session-" + str(os.getpid()),
-    "DISPLAY": "", "REDIWM_SOCKET": ""
-}).encode())
-assert channel.recv(32) == b"ready"
+binary = Path(__file__).name
+scenario = os.environ["TEST_NATIVE_SCENARIO"]
 with report.open("a") as stream:
     stream.write(json.dumps({
-        "pid": os.getpid(), "locked": locked,
+        "pid": os.getpid(), "locked": locked, "binary": binary,
+        "desktop": os.environ.get("XDG_CURRENT_DESKTOP"),
         "parent": os.environ.get("REDIWM_NATIVE_PARENT"),
         "card": os.environ.get("REDIWM_NATIVE_CARD"),
         "x11": os.environ.get("REDIWM_NATIVE_XWAYLAND"),
@@ -44,6 +42,24 @@ with report.open("a") as stream:
         "login": os.environ.get("REDIWM_LOGIN_SESSION"),
         "primary": os.environ.get("REDIWM_SESSION_PRIMARY"),
     }) + "\n")
+if binary.endswith("-vulkan"):
+    if scenario == "init-failure":
+        raise SystemExit(1)
+    if scenario != "no-renderer":
+        channel.send(b"renderer-vulkan")
+channel.send(json.dumps({
+    "WAYLAND_DISPLAY": "native-session-" + str(os.getpid()),
+    "DISPLAY": "", "REDIWM_SOCKET": ""
+}).encode())
+if first and scenario == "no-renderer":
+    try:
+        assert channel.recv(32) != b"ready"
+    except ConnectionResetError:
+        pass
+    raise SystemExit(1)
+assert channel.recv(32) == b"ready"
+if first and scenario == "success":
+    raise SystemExit(0)
 if first:
     channel.send(b"locked")
     os.kill(os.getpid(), signal.SIGABRT)
@@ -51,7 +67,7 @@ assert locked, "a locked compositor restarted without a lock request"
 '''
 
 
-def run(supervisor, args, *, card=None, parent=None, x11=None):
+def run(supervisor, args, *, card=None, parent=None, x11=None, scenario="default"):
     with tempfile.TemporaryDirectory(prefix="native-launch-") as folder:
         root = Path(folder)
         os.chmod(root, 0o700)
@@ -60,9 +76,11 @@ def run(supervisor, args, *, card=None, parent=None, x11=None):
         fake = root / "rediwm-native-desktop"
         fake.write_text(f"#!{sys.executable}\n" + FAKE)
         fake.chmod(0o700)
+        shutil.copy2(fake, root / "rediwm-native-desktop-vulkan")
         env = {
             **os.environ,
             "HOME": folder,
+            "TEST_NATIVE_SCENARIO": scenario,
             "XDG_RUNTIME_DIR": folder,
             "XDG_STATE_HOME": folder,
             # No real system/user bus is contacted by this fixture.
@@ -83,13 +101,21 @@ def run(supervisor, args, *, card=None, parent=None, x11=None):
         log = (root / "rediwm-native/session.log").read_text()
         assert result.returncode == 0, result.stderr + log
         rows = [json.loads(line) for line in (root / "generations.jsonl").read_text().splitlines()]
-        assert len(rows) == 2 and rows[0]["pid"] != rows[1]["pid"], rows
-        assert not rows[0]["locked"] and rows[1]["locked"], rows
+        default = "rediwm-native-desktop"
+        expected = [default if scenario == "default" else default + "-vulkan"]
+        if scenario != "success":
+            expected.append(default)
+        assert [r["binary"] for r in rows] == expected, rows
+        assert len({r["pid"] for r in rows}) == len(rows), rows
+        assert [r["locked"] for r in rows] == [False] + [True] * (len(rows) - 1), rows
+        assert all(r["desktop"] == "rediwm" for r in rows), rows
+        if scenario == "no-renderer":
+            assert "refusing native readiness" in log, log
         for row in rows:
             assert row["card"] == card and row["parent"] == parent and row["x11"] == x11, row
             assert row["nested"] == ("1" if parent else None), row
             assert row["login"] is None and row["primary"] is None, row
-        assert log.count("after compositor crash") == 1, log
+        assert log.count("after compositor crash") == len(expected) - 1, log
         if card:
             assert "global activation disabled" in result.stderr, result.stderr
         else:
@@ -100,6 +126,10 @@ def main():
     supervisor = Path(sys.argv[1]).resolve()
     run(supervisor, ["wayland-7"], parent="wayland-7")
     run(supervisor, ["--seat-card", "/dev/dri/card1"], card="/dev/dri/card1")
+    if "--with-vulkan-sibling" in sys.argv[2:]:
+        for scenario in ("success", "init-failure", "no-renderer", "crash"):
+            run(supervisor, ["--vulkan", "--seat-card", "/dev/dri/card1"],
+                card="/dev/dri/card1", scenario=scenario)
     if "--with-xwayland" in sys.argv[2:]:
         # The fake compositor observes the explicitly chosen private X mode;
         # no host X server or GPU is opened by this check.

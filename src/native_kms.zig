@@ -425,6 +425,17 @@ pub const Kms = struct {
         self.arming = false;
         for (self.active()) |*output| if (output.refused) return false;
         if (server.failed != 0 or !self.outputs[0].enabled) return false;
+        // The opt-in sibling must not publish a successful Vulkan launch
+        // after a Pixman fallback. Initial modesets are synchronous here.
+        if (!self.started) if (self.host.gpu_started) |confirm| {
+            for (self.active()) |*output| {
+                if (!output.enabled or !output.gpu_front or output.bypass) {
+                    std.debug.print("native GPU startup refused on head {d}\n", .{output.index});
+                    return false;
+                }
+            }
+            confirm(self.host.context);
+        };
         for (self.active()) |*output| output.startExtras();
         // The first frame used synchronous modesets on all heads. Subsequent
         // coverage is confirmed by the last pending page flip instead.

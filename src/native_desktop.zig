@@ -839,6 +839,7 @@ pub fn main(init: std.process.Init) u8 {
         x11 = X11.fromSession(env);
         if (x11 != .off and !@import("native_options").xwayland) return 2;
     }
+    if (@import("native_options").vulkan_sibling and supervised_card == null) return 2;
     const inherited = kms and args.len == 4 and std.mem.eql(u8, std.mem.span(args[1]), "--drm-fd");
     const managed = kms and (supervised_card != null or (args.len == 4 and std.mem.eql(u8, std.mem.span(args[1]), "--seat-card")));
     if (!supervised and !inherited and !managed and args.len != 3) {
@@ -891,6 +892,7 @@ pub fn main(init: std.process.Init) u8 {
         .wm_fd = sockets[1],
         .ready_fd = sockets[2],
         .startup_locked = supervised and session_activation.takeLockRequest(host.env),
+        .gpu_started = if (@import("native_options").vulkan_sibling) session_callbacks.vulkanStarted else null,
         .session_ready = if (supervised) Host.sessionReady else null,
         .announce_lock = Host.announceLock,
         .guard_paint = Host.guardPaint,
