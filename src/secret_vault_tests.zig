@@ -14,6 +14,7 @@ test {
     _ = @import("secret_service/lifecycle_channel.zig");
     _ = @import("secret_service/lifecycle_socket.zig");
     _ = @import("secret_service/login_unlock_policy.zig");
+    _ = @import("secret_service/login_unlock_attempt.zig");
     _ = @import("secret_service/provider_discovery.zig");
     _ = @import("secret_service/daemon_state_tests.zig");
     _ = @import("secret_service/session_registry_tests.zig");
