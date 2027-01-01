@@ -45,6 +45,32 @@ pub fn coverage(region: ?*const Region, width: i32, height: i32) Coverage {
     return if (c.pixman_region32_contains_rectangle(value, &box) == c.PIXMAN_REGION_IN) .full else .partial;
 }
 
+// Only for the strip-resize visual backing hint. A fractional viewport can
+// round one logical pixel wider than its declared opaque right edge. This
+// is not full opacity for scanout or occlusion. The backing still starts
+// outside the actual child's bounds, so the edge itself is not painted.
+pub fn coversSeamBody(region: ?*const Region, width: i32, height: i32) bool {
+    if (coverage(region, width, height) == .full) return true;
+    return width > 1 and coverage(region, width - 1, height) == .full;
+}
+
+test "seam body tolerates only the trailing one-pixel opacity discrepancy" {
+    var value: Region = undefined;
+    c.pixman_region32_init_rect(&value, 0, 0, 752, 902);
+    defer c.pixman_region32_fini(&value);
+    try std.testing.expect(coversSeamBody(&value, 752, 902));
+    try std.testing.expect(coversSeamBody(&value, 753, 902));
+    try std.testing.expectEqual(Coverage.partial, coverage(&value, 753, 902));
+    try std.testing.expect(!coversSeamBody(&value, 754, 902));
+    try std.testing.expect(!coversSeamBody(&value, 752, 903));
+    try std.testing.expect(!coversSeamBody(null, 753, 902));
+    var hole: Region = undefined;
+    c.pixman_region32_init_rect(&hole, 300, 400, 1, 1);
+    defer c.pixman_region32_fini(&hole);
+    try std.testing.expect(c.pixman_region32_subtract(&value, &value, &hole) != 0);
+    try std.testing.expect(!coversSeamBody(&value, 753, 902));
+}
+
 test "opaque request is copied, updates retain their own snapshots, null clears" {
     var client: Region = undefined;
     c.pixman_region32_init_rect(&client, 0, 0, 1536, 960);

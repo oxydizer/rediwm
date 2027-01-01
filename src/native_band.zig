@@ -599,7 +599,7 @@ fn contentRect(s: *Surface, child: *Surface) ?ContentRect {
     var h: i32 = 0;
     c.rediwm_buffer_size(b, &w, &h);
     if (w <= 0 or h <= 0 or w != child.client_width or h != child.client_height or
-        @import("native_opaque.zig").coverage(child.opaque_region, w, h) != .full) return null;
+        !@import("native_opaque.zig").coversSeamBody(child.opaque_region, w, h)) return null;
     return .{
         .x = std.math.cast(i32, @as(i64, s.tree.*.node.x) + child.tree.*.node.x + b.*.node.x) orelse return null,
         .y = std.math.cast(i32, @as(i64, s.tree.*.node.y) + child.tree.*.node.y + b.*.node.y) orelse return null,
