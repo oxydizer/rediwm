@@ -95,11 +95,17 @@ pub fn panelVisibility(context: ?*anyopaque, visible: bool) callconv(.c) void {
     }
 }
 
+pub fn windowGridEnabled(context: ?*anyopaque) callconv(.c) bool {
+    const self = from(context);
+    const prefs = if (self.preferences) |*p| &p.compositor else return false;
+    return prefs.window_grid orelse (prefs.window_controls == .border);
+}
+
 pub fn showWindowMenu(context: ?*anyopaque, id: u64, x: i32, y: i32, raw: [*c]const native.struct_desktop_window_menu_geometry) callconv(.c) bool {
     const self = from(context);
     const bar = &self.bar;
     const geom: *const native.struct_desktop_window_menu_geometry = raw orelse return false;
-    if (bar.menuOpen() or !bar.window_menu.show(self.server, id, .{ .x = x, .y = y, .height = geom.anchor_height }, bar.position, .{ .x = geom.x, .y = geom.y, .width = geom.width, .height = geom.height }, geom.head)) return false;
+    if (bar.menuOpen() or !bar.window_menu.showKind(self.server, id, .{ .x = x, .y = y, .height = geom.anchor_height }, bar.position, .{ .x = geom.x, .y = geom.y, .width = geom.width, .height = geom.height }, geom.head, geom.grid)) return false;
     self.text_paste.cancel();
     bar.layoutMenu();
     bar.dirty = true;

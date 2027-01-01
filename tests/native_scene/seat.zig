@@ -3379,6 +3379,119 @@ test "only a real hover transition records a normal selection enter and retires 
     try expect(seat.hover == null and seat.selection_enter_serial == 0 and selection_enter_count == count + 2);
 }
 
+test "Super grid owns only a clean click, cancels on travel, and revalidates the action target" {
+    const GridHost = struct {
+        var current: u64 = 0;
+        fn enabled(_: ?*anyopaque) callconv(.c) bool {
+            return true;
+        }
+        fn show(_: ?*anyopaque, id: u64, _: i32, _: i32, geom: [*c]const c.struct_desktop_window_menu_geometry) callconv(.c) bool {
+            if (!geom.*.grid or geom.*.head != 0) return false;
+            current = id;
+            menu = true;
+            panel = true;
+            return true;
+        }
+        fn active(_: ?*anyopaque, output: [*c]u32) callconv(.c) u64 {
+            output.* = 0;
+            return current;
+        }
+        fn dismiss(_: ?*anyopaque) callconv(.c) void {
+            current = 0;
+            menu = false;
+            panel = false;
+        }
+        fn menuKey(_: ?*anyopaque, code: u32, down: bool) callconv(.c) void {
+            if (!down or (code != 1 and code != 9)) return;
+            const id = current;
+            dismiss(null);
+            if (code == 9) c.desktop_window_action(&server, id, c.WINDOW_GRID_FULLSCREEN);
+        }
+        fn primary(seat: *Seat, down: bool) void {
+            seat.notification_hardware = true;
+            defer seat.notification_hardware = false;
+            c.seat_button(seat, null, 0, 1, 0x110, @intFromBool(down));
+        }
+        fn tap(seat: *Seat, code: u32) void {
+            c.seat_physical_key(seat, 2, code, 1, true);
+            c.seat_physical_key(seat, 3, code, 0, true);
+        }
+    };
+    const seat = try setup();
+    defer c.seat_finish(seat);
+    var host = Host.table;
+    host.window_grid_enabled = GridHost.enabled;
+    host.show_window_menu = GridHost.show;
+    host.xdg_window_menu = GridHost.active;
+    host.dismiss_xdg_window_menu = GridHost.dismiss;
+    host.key = GridHost.menuKey;
+    server.desktop_input = &host;
+    server.head_count = 1;
+    server.heads[0].box = .{ .width = 800, .height = 600 };
+    server.heads[0].global = @ptrCast(&opaque_slot);
+    surfaces[0].phase = c.ACKED;
+    seat.active = true;
+    seat.inside = true;
+    seat.keymap = 0;
+    defer seat.keymap = -1;
+    seat.selected = &surfaces[0];
+    seat.focus = &surfaces[0];
+    seat.hover = &surfaces[0];
+    seat.x = 100 * 256;
+    seat.y = 100 * 256;
+    GridHost.dismiss(null);
+    defer GridHost.dismiss(null);
+    locks_key = false;
+    popup = null;
+    modal = null;
+    exclusive = null;
+    under = 0;
+    defer under = null;
+    inside_target = true;
+    shortcut = c.SHORTCUT_NONE;
+    move_modifier = true;
+    defer move_modifier = false;
+    toggle_modes = 0;
+    GridHost.primary(seat, true);
+    try expect(seat.grab.grid_id == surfaces[0].map_id and seat.press_serial == 0 and GridHost.current == 0);
+    c.seat_motion(seat, null, 2, 104 * 256, 100 * 256);
+    try expect(!seat.grab.moved);
+    GridHost.primary(seat, false);
+    try expect(seat.xdg_grid and GridHost.current == surfaces[0].map_id and seat.buttons == 0);
+    c.desktop_window_action(&server, GridHost.current, c.WINDOW_GRID_FULLSCREEN);
+    try expect(toggle_modes == 0);
+    c.seat_physical_key(seat, 2, 9, 1, false);
+    c.seat_physical_key(seat, 3, 9, 0, false);
+    try expect(toggle_modes == 0 and seat.xdg_grid);
+    GridHost.tap(seat, 9);
+    try expect(toggle_modes == 1 and last_fullscreen and !seat.xdg_grid and seat.keys.size == 0);
+
+    GridHost.primary(seat, true);
+    c.seat_motion(seat, null, 4, 107 * 256, 104 * 256);
+    try expect(seat.grab.moved and seat.grab.grid_id == 0);
+    c.seat_motion(seat, null, 5, 104 * 256, 100 * 256);
+    GridHost.primary(seat, false);
+    try expect(GridHost.current == 0 and seat.press_serial == 0);
+    GridHost.primary(seat, true);
+    GridHost.primary(seat, false);
+    try expect(seat.xdg_grid);
+    GridHost.tap(seat, 1);
+    try expect(!seat.xdg_grid and GridHost.current == 0);
+    GridHost.primary(seat, true);
+    GridHost.primary(seat, false);
+    try expect(seat.xdg_grid);
+    surfaces[0].map_id = 99;
+    server.sync_focus.?(seat);
+    try expect(!seat.xdg_grid and GridHost.current == 0);
+    GridHost.primary(seat, true);
+    GridHost.primary(seat, false);
+    try expect(seat.xdg_grid);
+    server.locker = &server.guard;
+    server.sync_focus.?(seat);
+    try expect(!seat.xdg_grid and GridHost.current == 0 and toggle_modes == 1);
+    server.locker = null;
+}
+
 test "Super+left moves the selected floating client without exposing the press serial" {
     const seat = try setup();
     defer c.seat_finish(seat);

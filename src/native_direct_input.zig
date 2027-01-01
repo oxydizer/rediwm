@@ -446,7 +446,12 @@ const Input = struct {
                 const host = server.desktop_input;
                 host.*.polkit_key.?(host.*.context, state, code);
             }
-        } else c.seat_physical_key(self.seat, time, code, @intFromBool(pressed), genuine);
+        } else {
+            // A grid key may arrive with Super still held. The lone-tap
+            // predicate deliberately rejects that chord. Only a registered
+            // physical transition may supplement it, only inside the grid.
+            c.seat_physical_key(self.seat, time, code, @intFromBool(pressed), genuine or (self.seat.xdg_grid and trusted));
+        }
         if (c.xkb_state_update_key(state, code + 8, if (pressed) c.XKB_KEY_DOWN else c.XKB_KEY_UP) == 0) return;
         self.emitModifiers();
     }
@@ -484,7 +489,7 @@ const Input = struct {
         const state = self.state orelse return error.Unavailable;
         if (server.failed != 0 or server.capture_suspended or server.locker != null or server.publish == null or
             server.head_count == 0 or !seat.active or self.keyboards == 0) return error.Unavailable;
-        if (self.held.any() or self.test_dispatching or (self.test_button != null and self.test_button.?.owner != caller)) return error.Busy;
+        if ((pressed and seat.xdg_grid) or self.held.any() or self.test_dispatching or (self.test_button != null and self.test_button.?.owner != caller)) return error.Busy;
         if (self.test_scroll) |lease| {
             if (lease.owner != caller) return error.Busy;
             cancelTestScroll(self, caller, false);

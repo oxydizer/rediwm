@@ -169,7 +169,7 @@ struct x11_settings {
 };
 
 /* The work area. The menu opens below an anchor of anchor_height, or above it. */
-struct desktop_window_menu_geometry { uint32_t head; int32_t x, y, width, height, anchor_height; };
+struct desktop_window_menu_geometry { uint32_t head; int32_t x, y, width, height, anchor_height; bool grid; };
 /* Where window `id` is now; false once it is gone. */
 bool desktop_window_area(void *server, uint64_t id, struct desktop_window_menu_geometry *);
 
@@ -326,6 +326,7 @@ struct desktop_host {
   bool (*panel_paint)(void *context, uint32_t *pixels);
   /* Optional device-density raster; the panel work area remains logical. */
   bool (*panel_paint_physical)(void *context, uint32_t *pixels, int width, int height, float scale);
+  bool (*window_grid_enabled)(void *context);
   bool (*show_window_menu)(void *context, uint64_t id, int x, int y, const struct desktop_window_menu_geometry *);
   uint64_t (*xdg_window_menu)(void *context, uint32_t *head);
   void (*dismiss_xdg_window_menu)(void *context);
@@ -517,10 +518,10 @@ bool desktop_window_appeared(void *server, int32_t pid, const uint8_t *app_id, s
 
 enum desktop_window_action {
   WINDOW_TOGGLE_FLOATING, WINDOW_TOGGLE_ALWAYS_ON_TOP, WINDOW_CLOSE, WINDOW_FORCE_CLOSE,
-  WINDOW_ALWAYS_FLOAT_APP, WINDOW_ALWAYS_TILE_APP, WINDOW_FORGET_APP
+  WINDOW_ALWAYS_FLOAT_APP, WINDOW_ALWAYS_TILE_APP, WINDOW_FORGET_APP, WINDOW_GRID_FULLSCREEN, WINDOW_GRID_FIRST = 32
 };
 /* What the window menu's rows depend on (taskbar/window_menu_model.zig). */
-struct desktop_window_state { uint64_t layout_revision; bool always_on_top, tiling, can_float, floats;
+struct desktop_window_state { uint64_t layout_revision; uint32_t grid_slots; bool always_on_top, tiling, can_float, floats;
   bool can_save; int app_choice; /* for the app, as float_choice */ };
 bool desktop_window_state(void *server, uint64_t id, struct desktop_window_state *state);
 void desktop_window_action(void *server, uint64_t id, enum desktop_window_action action);

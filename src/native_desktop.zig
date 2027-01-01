@@ -968,6 +968,7 @@ pub fn main(init: std.process.Init) u8 {
         .panel_visibility = Host.panelVisibility,
         .panel_paint = Host.panelPaint,
         .panel_paint_physical = Host.panelPaintPhysical,
+        .window_grid_enabled = panel_callbacks.windowGridEnabled,
         .show_window_menu = panel_callbacks.showWindowMenu,
         .xdg_window_menu = panel_callbacks.xdgWindowMenu,
         .dismiss_xdg_window_menu = panel_callbacks.dismissXdgWindowMenu,
