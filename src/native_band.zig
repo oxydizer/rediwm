@@ -292,6 +292,8 @@ pub fn inset(s: *Surface, b: Box) Box {
 }
 
 const Highlight = struct {
+    /// Classic workspace focus accent, separate from the active placement slot.
+    focus_outline: ?[4]f32 = null,
     active: ?chrome.Slot = null,
     hovered: ?chrome.Slot = null,
     pressed: ?chrome.Slot = null,
@@ -304,7 +306,7 @@ const Highlight = struct {
         if (!installed and !fixture) return .{};
         const edge: usize = if (side < 4) side else if (polygon) side - 4 else if (side < 6) 0 else 1;
         const slots = band_raster.stripSlots(band_raster.edges[edge]);
-        var result: Highlight = .{};
+        var result: Highlight = .{ .focus_outline = self.focus_outline };
         inline for (.{ "active", "hovered", "pressed", "disabled" }) |field| {
             if (@field(self, field)) |slot| for (slots) |shown| {
                 if (shown == slot) @field(result, field) = slot;
@@ -469,7 +471,7 @@ fn paint(v: *View, box: ui.window_chrome.Rect, st: Style, frame: Box, scale: f32
         .backing = st.backing,
         .outer = st.outer,
         .inner = st.inner,
-        .outer_color = st.outer_color,
+        .outer_color = highlight.focus_outline orelse st.outer_color,
         .inner_color = st.inner_color,
         .light = st.glow,
         .probe = highlight.glow,
@@ -1387,10 +1389,20 @@ fn hoveredTab(s: *const Surface, target: ?Hit) u64 {
     };
 }
 
+fn focusOutline(s: *Surface) ?[4]f32 {
+    if (comptime !installed) return null;
+    const prefs = preferences(s) orelse return null;
+    // As in Classic, use the immediate focus owner in tiled workspaces.
+    // This is paint state, never a decoration extent or a configure request.
+    if (!s.server.*.automatic_layout or !prefs.compositor.workspace_window_chrome or
+        s.map_id == 0 or s.server.*.focused_window != s.map_id or s.fullscreen) return null;
+    return ui.chrome_paint.windowBorderFill(0, true).rgba();
+}
+
 fn highlights(s: *Surface, f: *const Frame) Highlight {
     const slot = f.pressed orelse f.hovered;
     const disabled = if (slot) |shown| installed and !slotAvailable(s, shown) else false;
-    return .{ .active = activeSlot(s), .hovered = f.hovered, .pressed = f.pressed, .disabled = if (disabled) slot else null, .glow = f.glow };
+    return .{ .focus_outline = focusOutline(s), .active = activeSlot(s), .hovered = f.hovered, .pressed = f.pressed, .disabled = if (disabled) slot else null, .glow = f.glow };
 }
 
 /// Whether a drag from the rim moves the window. A tile's rim is a control,
