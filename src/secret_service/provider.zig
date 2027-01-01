@@ -258,6 +258,15 @@ pub const App = struct {
         try self.begin(null);
     }
 
+    /// Only the physical local shortcut requests password rotation. Lock
+    /// and retire any existing client sessions before collecting input.
+    pub fn manualRotate(self: *App) !void {
+        if (!self.named or self.blocked or self.ticket != null) return error.Unavailable;
+        if (try self.state.store.vault.store.presence() != .existing) return error.VaultMissing;
+        self.lock();
+        try self.beginMode(null, .rotate);
+    }
+
     fn begin(self: *App, id: ?u64) !void {
         if (!self.named or self.blocked or self.ticket != null) return error.Unavailable;
         const mode: local.Mode = switch (try self.state.store.vault.store.presence()) {
@@ -265,6 +274,11 @@ pub const App = struct {
             .existing => .unlock,
             .recovery_required => return error.RecoveryRequired,
         };
+        try self.beginMode(id, mode);
+    }
+
+    fn beginMode(self: *App, id: ?u64, mode: local.Mode) !void {
+        if (!self.named or self.blocked or self.ticket != null or (id != null and mode == .rotate)) return error.Unavailable;
         const ticket = try self.controller.begin(&self.state.store, mode, channel.nowMs(self.io));
         errdefer self.controller.retire();
         try self.prompt_timer.?.timerUpdate(@intCast(local.lifetime_ms));
@@ -274,12 +288,17 @@ pub const App = struct {
     }
 
     pub fn submit(self: *App, password: []const u8, confirmation: []const u8) !void {
+        return self.submitWithOld(password, confirmation, "");
+    }
+
+    pub fn submitWithOld(self: *App, password: []const u8, confirmation: []const u8, old_password: []const u8) !void {
         const ticket = self.ticket orelse return error.NoPrompt;
         errdefer self.cancelPrompt();
         self.invalidateChecks(null);
         const now = channel.nowMs(self.io);
         try self.controller.append(ticket, .password, now, password);
-        if (ticket.mode == .setup) try self.controller.append(ticket, .confirmation, now, confirmation);
+        if (ticket.mode != .unlock) try self.controller.append(ticket, .confirmation, now, confirmation);
+        if (ticket.mode == .rotate) try self.controller.append(ticket, .old_password, now, old_password);
         try self.controller.submit(&self.state.store, ticket, now);
         if (!self.quiet()) {
             self.state.lock();

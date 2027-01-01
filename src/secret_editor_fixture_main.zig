@@ -50,7 +50,7 @@ fn run(init: std.process.Init) !void {
         .generation = try std.fmt.parseInt(u64, std.mem.span(args[3]), 10),
         .mode = std.meta.stringToEnum(local.Mode, std.mem.span(args[2])) orelse return error.Invalid,
     };
-    if (ticket.generation == 0) return error.Invalid;
+    if (ticket.generation == 0 or ticket.mode == .rotate) return error.Invalid;
     if (args.len == 5 and std.mem.eql(u8, std.mem.span(args[1]), "--synthetic-worker")) {
         const reader = try descriptor(args[4], .RDONLY);
         defer _ = c.close(reader);

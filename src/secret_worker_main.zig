@@ -62,6 +62,7 @@ const Worker = struct {
                     app.manual() catch return link.command(fd, .rejected);
                     if (app.ticket == null) try link.command(fd, .lock);
                 },
+                .rotate => app.manualRotate() catch return link.command(fd, .rejected),
                 .lock => app.lock(),
                 .block, .unblock => {
                     app.setBlocked(cmd == .block);
@@ -78,7 +79,7 @@ const Worker = struct {
         if (!link.quiet(fd)) return app.cancelPrompt();
         self.responding = true;
         defer self.responding = false;
-        app.submit(frame.password, frame.confirmation) catch return link.command(fd, .rejected);
+        app.submitWithOld(frame.password, frame.confirmation, frame.old_password) catch return link.command(fd, .rejected);
         try link.command(fd, .closed);
     }
 
