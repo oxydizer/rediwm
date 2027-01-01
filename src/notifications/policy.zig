@@ -49,6 +49,44 @@ pub fn retainActions(timeout_ms: i32, transient: bool, actions: []const @import(
     return timeout_ms == -1 and !transient and actions.len != 0;
 }
 
+/// The owner's notification-center policy retains ordinary default actions
+/// beyond the toast's presentation timer. Named-only explicitly timed
+/// actions and transient notices keep their requested lifetimes. Extend only
+/// when the D-Bus sender can be tracked, so a dead sender cannot leave a
+/// reusable action ID behind.
+pub const Delivery = struct { timeout_ms: i32, tracked: bool };
+
+pub fn delivery(timeout_ms: i32, transient: bool, actions: []const @import("toast.zig").ActionPair, owner_ready: bool) Delivery {
+    const std = @import("std");
+    var retain = retainActions(timeout_ms, transient, actions);
+    if (!transient and timeout_ms > 0) for (actions) |action| {
+        if (std.mem.eql(u8, action.key, "default")) {
+            retain = true;
+            break;
+        }
+    };
+    const tracked = retain and owner_ready;
+    return .{
+        .tracked = tracked,
+        .timeout_ms = if (tracked) -1 else if (retain and timeout_ms == -1) 5000 else timeout_ms,
+    };
+}
+
+test "ordinary tracked default actions survive presentation timeout without reviving transient or unowned actions" {
+    const expect = @import("std").testing.expectEqual;
+    const Action = @import("toast.zig").ActionPair;
+    const default = [_]Action{.{ .key = "default", .label = "Open" }};
+    const named = [_]Action{.{ .key = "review", .label = "Review" }};
+    try expect(Delivery{ .timeout_ms = -1, .tracked = true }, delivery(650, false, &default, true));
+    try expect(Delivery{ .timeout_ms = 0, .tracked = false }, delivery(0, false, &default, true));
+    try expect(Delivery{ .timeout_ms = 650, .tracked = false }, delivery(650, false, &default, false));
+    try expect(Delivery{ .timeout_ms = 5000, .tracked = false }, delivery(-1, false, &default, false));
+    try expect(Delivery{ .timeout_ms = 650, .tracked = false }, delivery(650, true, &default, true));
+    try expect(Delivery{ .timeout_ms = 650, .tracked = false }, delivery(650, false, &named, true));
+    try expect(Delivery{ .timeout_ms = -1, .tracked = true }, delivery(-1, false, &named, true));
+    try expect(Delivery{ .timeout_ms = 650, .tracked = false }, delivery(650, false, &.{}, true));
+}
+
 pub fn actionExpiry(urgency: u8, timeout_ms: i32, transient: bool, actions: []const @import("toast.zig").ActionPair, now_ms: i64) ?i64 {
     return if (retainActions(timeout_ms, transient, actions)) null else expiry(urgency, timeout_ms, now_ms);
 }

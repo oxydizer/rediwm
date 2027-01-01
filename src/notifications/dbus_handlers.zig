@@ -162,12 +162,10 @@ pub fn For(comptime Manager: type) type {
             try body.done();
 
             const sender = request.headers.sender orelse "";
-            const retained = @import("policy.zig").retainActions(expire_timeout, transient, actions_list.items);
-            const tracked = retained and mgr.action_owner_watch_ready and sender.len != 0;
-            // If the bus refused the owner subscription, use its previous
-            // default timeout policy instead of newly extending retention.
-            // Critical urgency still bypasses expiry, as before.
-            const effective_timeout = if (retained and !tracked) 5000 else expire_timeout;
+            const delivery = @import("policy.zig").delivery(expire_timeout, transient, actions_list.items,
+                mgr.action_owner_watch_ready and wire.validUniqueName(sender));
+            const tracked = delivery.tracked;
+            const effective_timeout = delivery.timeout_ms;
             var activation_owner: ?[]const u8 = if (mgr.action_owner_watch_ready and actions_list.items.len != 0 and wire.validUniqueName(sender)) try mgr.allocator.dupe(u8, sender) else null;
             defer if (activation_owner) |value| mgr.allocator.free(value);
             var action_owner: ?[]const u8 = if (tracked) try mgr.allocator.dupe(u8, sender) else null;
