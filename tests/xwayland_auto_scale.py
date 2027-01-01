@@ -1,11 +1,47 @@
 #!/usr/bin/env python3
 """Verify exact primary-display scaling and global X11 overrides in either backend."""
+import json
 import os
+import signal
+import sys
 from pathlib import Path
 import subprocess
 import tempfile
 
 from xwayland_support import ipc_connect, request, start_compositor, wait_for
+
+
+# The fixture already needs libX11; avoid extra standalone X utilities.
+# Run the probe in a separate process so a hung server cannot trap the test.
+PROBE = r"""
+import ctypes as c
+import json
+import os
+from ctypes.util import find_library
+x = c.CDLL(find_library("X11") or "libX11.so.6")
+ptr = c.c_void_p
+x.XOpenDisplay.argtypes = [c.c_char_p]
+x.XOpenDisplay.restype = ptr
+x.XDefaultScreen.argtypes = [ptr]
+x.XDefaultScreen.restype = c.c_int
+for name in ("XDisplayWidth", "XDisplayHeight"):
+    fn = getattr(x, name)
+    fn.argtypes = [ptr, c.c_int]
+    fn.restype = c.c_int
+x.XResourceManagerString.argtypes = [ptr]
+x.XResourceManagerString.restype = c.c_char_p
+x.XCloseDisplay.argtypes = [ptr]
+display = x.XOpenDisplay(os.environ["DISPLAY"].encode())
+assert display, "could not connect to fixture X server"
+try:
+    screen = x.XDefaultScreen(display)
+    resources = x.XResourceManagerString(display) or b""
+    print(json.dumps({"width": x.XDisplayWidth(display, screen),
+                      "height": x.XDisplayHeight(display, screen),
+                      "resources": resources.decode("utf-8", errors="replace")}))
+finally:
+    x.XCloseDisplay(display)
+"""
 
 
 def run(legacy, override, expected, two=False):
@@ -37,8 +73,8 @@ def run(legacy, override, expected, two=False):
                 if native:
                     xenv["XAUTHORITY"] = str(wait_for(lambda: next(tmp.glob("native-xauth-*"), None),
                                                      "fixture Xauthority"))
-                probe = subprocess.run(["xdpyinfo", "-display", display], capture_output=True,
-                                       text=True, timeout=10, check=True, env=xenv)
+                probe = json.loads(subprocess.check_output([sys.executable, "-c", PROBE],
+                                                         text=True, timeout=10, env=xenv))
                 info = request(sock, reader, {"version": 1, "command": "get_runtime_info"})["RuntimeInfo"]
                 assert abs(info["xwayland_scale"] - expected) < 0.0001, info
                 assert info["xwayland_scale_pending"] is None, info
@@ -50,18 +86,28 @@ def run(legacy, override, expected, two=False):
                 primary = next(o for o in heads if o["name"] == first)
                 assert abs(primary["scale"] - 1.25) < 0.0001, primary
                 if not two:
-                    size = f'{round(primary["logical_width"] * expected)}x{round(primary["logical_height"] * expected)} pixels'
-                    assert size in probe.stdout, (size, probe.stdout)
-                rdb = subprocess.run(["xrdb", "-display", display, "-query"], capture_output=True,
-                                     text=True, timeout=10, check=True, env=xenv)
-                dpi = float(next(line.split(":", 1)[1] for line in rdb.stdout.splitlines()
+                    size = (round(primary["logical_width"] * expected), round(primary["logical_height"] * expected))
+                    assert (probe["width"], probe["height"]) == size, (size, probe)
+                dpi = float(next(line.split(":", 1)[1] for line in probe["resources"].splitlines()
                                  if line.startswith("Xft.dpi:")))
-                assert abs(dpi - 96 * expected) < 0.01, rdb.stdout
+                assert abs(dpi - 96 * expected) < 0.01, probe
                 print(f"PASS: {first} 1.25, legacy={legacy}, override={override}, factor={expected}, two={two}")
         finally:
-            process.terminate()
-            process.wait(timeout=10)
-            log.close()
+            try:
+                process.terminate()
+                try:
+                    process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    # start_compositor created a private session. Retire only that
+                    # fixture process group, not the user's running desktop.
+                    if process.poll() is None:
+                        try:
+                            os.killpg(process.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                    process.wait(timeout=5)
+            finally:
+                log.close()
 
 
 if __name__ == "__main__":
