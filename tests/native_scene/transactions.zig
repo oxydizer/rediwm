@@ -1597,7 +1597,17 @@ test "floating frame, client and subsurface share rounded pixel coverage, input 
     c.window_configure(surface);
     try Acquired.commitLatest(surface);
     _ = try Policy.frame(server);
+    // Maximized frames follow the theme radius, including descendants.
+    try expect(surface.window.ack.state == c.XDG_TOPLEVEL_STATE_MAXIMIZED);
+    try expect(surface.visual.item.clip != null and fixture.surfaces[1].visual.item.clip == surface.visual.item.clip);
+    try expect(surface.visual.item.clip.*.radii[0] == 12);
+    // Square changes the existing maximized contour without another configure.
+    fixtureRadius(0);
+    try expect((try Policy.frame(server)).width > 0);
     try expect(surface.window.ack.state == c.XDG_TOPLEVEL_STATE_MAXIMIZED and surface.visual.item.clip == null and fixture.surfaces[1].visual.item.clip == null);
+    fixtureRadius(10);
+    try expect((try Policy.frame(server)).width > 0);
+    try expect(surface.visual.item.clip != null and fixture.surfaces[1].visual.item.clip == surface.visual.item.clip);
 
     surface.maximized = false;
     surface.fullscreen = true;

@@ -171,11 +171,11 @@ def wheel(desk):
     assert turn(1)[a]["is_minimized"], "and a new turn minimizes"
 
 
-def run(scenario, mode="classic", controls="border", extra=""):
+def run(scenario, mode="classic", controls="border", extra="", env_extra=None):
     with tempfile.TemporaryDirectory(prefix="clint-chrome-") as directory:
         tmp = Path(directory)
         build_client(tmp)
-        compositor, log = spawn_compositor(tmp, renderer="pixman", config_content=CONFIG.format(mode=mode, controls=controls, extra=extra), env_extra={"REDIWM_IPC_AUTOMATION": "1"})
+        compositor, log = spawn_compositor(tmp, renderer="pixman", config_content=CONFIG.format(mode=mode, controls=controls, extra=extra), env_extra={"REDIWM_IPC_AUTOMATION": "1", **(env_extra or {})})
         desk = None
         try:
             with IPCClient(tmp, timeout=15) as ipc:

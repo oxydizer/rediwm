@@ -322,6 +322,11 @@ fn bind(client: Client, data: ?*anyopaque, version: u32, id: u32) callconv(.c) v
     c.wl_seat_send_capabilities(binding, seat.capabilities);
 }
 
+fn polkitSeatReady(raw: [*c]Seat) callconv(.c) bool {
+    const seat: *Seat = raw;
+    return seat.active and seat.capabilities & c.WL_SEAT_CAPABILITY_KEYBOARD != 0;
+}
+
 // The session lock starts from a clean seat; nothing held may reach it.
 fn resetInput(raw: [*c]Seat) callconv(.c) void {
     const seat: *Seat = raw;
@@ -332,6 +337,9 @@ fn resetInput(raw: [*c]Seat) callconv(.c) void {
     if (seat.server.*.cancel_kinetic_scroll) |cancel| cancel(seat.server.*.direct_input_owner);
     if (seat.server.*.forget_outside_keys) |forget| forget(seat);
     seat.start_tap = 0;
+    // A private modal owns the remaining releases, not the gesture tracker.
+    if (seat.server.*.locker != null and seat.server.*.locker.*.origin == c.LOCK_POLKIT)
+        seat.gesture_keys = @splat(0);
     switcher.reset(seat);
     windows.resetMenu(seat);
     seat.touch.emulating = false;
@@ -369,6 +377,7 @@ export fn seat_init(server: *Server) bool {
     c.wl_list_init(&seat.keyboards);
     server.seat = seat;
     server.reset_input = resetInput;
+    server.polkit_seat_ready = polkitSeatReady;
     server.sync_focus = input.sceneChanged;
     server.dock_allowed = windows.dockAllowed;
     server.show_window = windows.showWindow;

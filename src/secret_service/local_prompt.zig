@@ -7,7 +7,7 @@ const items = @import("vault_items.zig");
 const envelope = @import("vault_envelope.zig");
 const secure = @import("../network/secure_allocator.zig").allocator;
 
-pub const Mode = enum { setup, unlock };
+pub const Mode = @import("prompt_frame.zig").Mode;
 pub const lifetime_ms: u64 = 60_000;
 pub const min_setup_bytes = 12;
 
@@ -42,7 +42,7 @@ pub const Input = struct {
     }
 };
 
-pub const Ticket = struct { generation: u64, mode: Mode };
+pub const Ticket = @import("prompt_frame.zig").Ticket;
 
 pub const Controller = struct {
     const Pending = struct { ticket: Ticket, started_ms: u64, deadline_ms: u64 };

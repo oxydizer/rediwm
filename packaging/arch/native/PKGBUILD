@@ -15,7 +15,7 @@ depends=(
   'libpipewire' 'libpulse' 'libtiff'
   'libpng' 'libva' 'libwebp' 'libxau' 'libxcb' 'libxkbcommon' 'mesa' 'pam'
   'pango' 'pixman' 'poppler-glib' 'readline' 'seatd' 'systemd-libs'
-  'wayland' 'xkeyboard-config'
+  'wayland' 'xkeyboard-config' 'libsodium' 'openssl'
 )
 makedepends=('cargo' 'git' 'glib2-devel' 'patch' 'pkgconf' 'python' 'wayland-protocols' 'xorgproto' 'zig>=0.17.0')
 optdepends=('bluez: Bluetooth settings (enable bluetooth.service)' 'gsettings-desktop-schemas: proxy settings' 'libheif: HEIC and AVIF pictures' 'xorg-xwayland: optional rootless X11 applications')

@@ -163,8 +163,12 @@ test "encoded private session negotiation checks owner and retires on lock" {
     try input.byte(2); // deliberately non-secret synthetic peer
     try input.endArray(arr);
     try std.testing.expectError(error.VaultLocked, call(&state, service_path, service_interface, "OpenSession", "sv", &input, &output));
-    try state.initialize(sample_password);
+    state.negotiate_locked = true;
     try std.testing.expectEqualStrings("vo", try call(&state, service_path, service_interface, "OpenSession", "sv", &input, &output));
+    try std.testing.expect(state.isLocked());
+    try std.testing.expectError(error.NoSession, state.sessions.lookup(":2.8", 1));
+    try std.testing.expectError(error.VaultLocked, state.store.get(1));
+    try state.initialize(sample_password);
     var reply: test_wire.Reader = .{ .bytes = output.bytes.items };
     try std.testing.expectEqualStrings("ay", try reply.variant());
     var public = try reply.array(1);
