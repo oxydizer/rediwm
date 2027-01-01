@@ -22,6 +22,7 @@ pub fn nowMs(io: std.Io) u64 {
 
 pub const Frame = frame_codec.Frame;
 pub const encode = frame_codec.encode;
+pub const encodeWithOld = frame_codec.encodeWithOld;
 pub const free = frame_codec.free;
 pub const decode = frame_codec.decode;
 
@@ -100,7 +101,8 @@ pub fn receive(fd: c_int, io: std.Io, controller: *local.Controller, store: *ite
         return false;
     }
     try controller.append(expected, .password, now, frame.password);
-    if (expected.mode == .setup) try controller.append(expected, .confirmation, now, frame.confirmation);
+    if (expected.mode != .unlock) try controller.append(expected, .confirmation, now, frame.confirmation);
+    if (expected.mode == .rotate) try controller.append(expected, .old_password, now, frame.old_password);
     try controller.submit(store, expected, now);
     return true;
 }
@@ -372,4 +374,18 @@ test "submission reader rejects trailing input and never returns a partial frame
     defer reader.deinit();
     try std.testing.expect((try reader.readReady(trailing, ticket)) == null);
     try std.testing.expectError(error.InvalidFrame, reader.readReady(trailing, ticket));
+}
+
+
+test "private rotation frame binds three credentials to one generation" {
+    const ticket: local.Ticket = .{ .generation = 43, .mode = .rotate };
+    const frame_bytes = try encodeWithOld(ticket, .submit, "new", "new", "old");
+    defer free(frame_bytes);
+    const frame = try decode(frame_bytes);
+    try std.testing.expectEqual(ticket, frame.ticket);
+    try std.testing.expectEqualStrings("new", frame.password);
+    try std.testing.expectEqualStrings("new", frame.confirmation);
+    try std.testing.expectEqualStrings("old", frame.old_password);
+    try std.testing.expectError(error.InvalidFrame, encodeWithOld(.{ .generation = 43, .mode = .unlock }, .submit, "new", "", "old"));
+    try std.testing.expectError(error.InvalidFrame, encodeWithOld(ticket, .cancel, "", "", "old"));
 }

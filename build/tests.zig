@@ -488,6 +488,7 @@ pub fn addZig(ctx: Context, session: Session, backend: @import("context.zig").Co
     provider_runner.root_module.linkSystemLibrary("crypto", .{});
     provider_runner.root_module.addCSourceFile(.{ .file = b.path("src/secret_service/session_handshake.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     provider_runner.root_module.addCSourceFile(.{ .file = b.path("src/secret_service/session_cipher.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    provider_runner.root_module.addCSourceFile(.{ .file = b.path("src/secret_service/login_relay.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     const provider_check = b.addSystemCommand(&.{"python3"});
     provider_check.addFileArg(b.path("tests/secret_provider.py"));
     provider_check.addArtifactArg(provider_runner);

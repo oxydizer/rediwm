@@ -63,7 +63,7 @@ pub fn Modal(comptime backend: Backend) type {
         /// the private worker. The ticket by itself grants no authority.
         pub fn begin(self: *Self, kind: Session, ticket: local.Ticket, outputs: u64, now: u64) ?Permit {
             if (kind != .normal_desktop or outputs == 0 or self.phase != .idle or
-                ticket.generation <= self.worker.generation) return null;
+                ticket.generation <= self.worker.generation or ticket.mode == .rotate) return null;
             const grant = self.guard.beginPrompt() orelse return null;
             self.read_epoch +|= 1;
             self.phase = .sealing;
@@ -125,7 +125,7 @@ pub fn Modal(comptime backend: Backend) type {
             if (!self.matches(permit) or source != .physical_seat) return false;
             self.expire(now);
             if (self.phase != .visible) return false;
-            if (field == .confirmation and self.worker.mode != .setup) return false;
+            if (field == .old_password or (field == .confirmation and self.worker.mode != .setup)) return false;
             if (bytes.len == 0 or bytes.len > 4 or !std.unicode.utf8ValidateSlice(bytes) or
                 (std.unicode.utf8CountCodepoints(bytes) catch return false) != 1) return false;
             const scalar = std.unicode.utf8Decode(bytes) catch return false;

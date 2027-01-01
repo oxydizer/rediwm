@@ -448,7 +448,7 @@ pub const source =
     \\
     \\[services]
     \\secret_service_enabled = true # Start RediWM Secret Service when available
-    \\secret_service_login_unlock = false # Reserved opt-in preference; login integration not installed
+    \\secret_service_login_unlock = false # Opt in to matching-password vault unlock at a supported login
     \\
     \\[storage]
     \\automount_removable = false

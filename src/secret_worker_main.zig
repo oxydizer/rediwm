@@ -7,12 +7,16 @@ const link = @import("secret_service/worker_link.zig");
 const channel = @import("secret_service/prompt_channel.zig");
 const secure = @import("network/secure_allocator.zig").allocator;
 const fd = 3;
+const LoginAttempt = @import("secret_service/login_unlock_attempt.zig").Attempt;
+extern "c" fn rediwm_login_relay_receive(name: [*:0]const u8, buf: [*]u8, cap: usize) c_int;
 
 const Worker = struct {
     app: *App = undefined,
     buffer: []u8,
     stopped: bool = false,
     responding: bool = false,
+    login_name: ?[:0]const u8 = null,
+    login_attempt: LoginAttempt = .{},
 
     fn from(raw: *anyopaque) *Worker {
         return @ptrCast(@alignCast(raw));
@@ -34,6 +38,21 @@ const Worker = struct {
         };
     }
 
+    fn loginReady(raw: *anyopaque) void {
+        const self = from(raw);
+        const name = self.login_name orelse return;
+        self.login_name = null;
+        if (self.stopped or self.app.blocked or !link.quiet(fd)) return;
+        const credential = secure.alloc(u8, 1026) catch return;
+        defer {
+            std.crypto.secureZero(u8, credential);
+            secure.free(credential);
+        }
+        const n = rediwm_login_relay_receive(name.ptr, credential.ptr, credential.len);
+        if (n <= 0 or n > 1024) return;
+        self.app.loginUnlock(&self.login_attempt, credential[0..@intCast(n)]);
+    }
+
     fn handle(self: *Worker, data: []const u8) !void {
         const app = self.app;
         if (data.len == 1) {
@@ -43,6 +62,7 @@ const Worker = struct {
                     app.manual() catch return link.command(fd, .rejected);
                     if (app.ticket == null) try link.command(fd, .lock);
                 },
+                .rotate => app.manualRotate() catch return link.command(fd, .rejected),
                 .lock => app.lock(),
                 .block, .unblock => {
                     app.setBlocked(cmd == .block);
@@ -59,7 +79,7 @@ const Worker = struct {
         if (!link.quiet(fd)) return app.cancelPrompt();
         self.responding = true;
         defer self.responding = false;
-        app.submit(frame.password, frame.confirmation) catch return link.command(fd, .rejected);
+        app.submitWithOld(frame.password, frame.confirmation, frame.old_password) catch return link.command(fd, .rejected);
         try link.command(fd, .closed);
     }
 
@@ -87,19 +107,24 @@ pub fn main(init: std.process.Init) !void {
     const env = init.minimal.environ;
     const runtime = env.getPosix("XDG_RUNTIME_DIR") orelse return error.NoRuntime;
     const address = env.getPosix("DBUS_SESSION_BUS_ADDRESS") orelse return error.NoBus;
-    var path: [4096]u8 = undefined;
-    const root: []const u8 = if (env.getPosix("XDG_DATA_HOME")) |value| value else
-        try std.fmt.bufPrint(&path, "{s}/.local/share", .{env.getPosix("HOME") orelse return error.NoHome});
+    const data_root = env.getPosix("XDG_DATA_HOME") orelse "";
     const display = try wl.Server.create();
     defer display.destroy();
     const loop = display.getEventLoop();
-    var worker: Worker = .{ .buffer = try secure.alloc(u8, channel.max_frame) };
+    var worker: Worker = .{
+        .buffer = try secure.alloc(u8, channel.max_frame),
+        .login_name = env.getPosix("REDIWM_VAULT_LOGIN_RENDEZVOUS"),
+    };
     defer secure.free(worker.buffer);
     const source = try loop.addFd(*Worker, fd, .{ .readable = true }, Worker.input, &worker);
     defer source.remove();
-    const dir = try @import("secret_service/production_path.zig").open(root, init.io);
+    const production_path = @import("secret_service/production_path.zig");
+    const dir = if (data_root.len != 0)
+        try production_path.open(data_root, init.io)
+    else
+        try production_path.openDefault(env.getPosix("HOME") orelse return error.NoHome, init.io);
     worker.app = App.create(init.io, dir, runtime, address, loop, .{
-        .owner = &worker, .open = Worker.show, .close = Worker.hide, .quiet = Worker.quiet,
+        .owner = &worker, .open = Worker.show, .close = Worker.hide, .quiet = Worker.quiet, .login_ready = Worker.loginReady,
     }) catch |err| {
         dir.close(init.io);
         return err;

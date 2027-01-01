@@ -69,7 +69,24 @@ pub fn add(ctx: Context) Session {
     daemon.root_module.addImport("wayland_sessions", ws_mod);
     daemon.root_module.linkSystemLibrary("pam", .{});
     daemon.root_module.addCSourceFile(.{ .file = b.path("src/dm/pam.c"), .flags = &.{"-std=c11"} });
+    daemon.root_module.addCSourceFile(.{ .file = b.path("src/secret_service/login_relay.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     if (ctx.display_manager and ctx.login_session) b.installArtifact(daemon);
+    if (target.result.os.tag == .linux) {
+        const vault_pam = b.addLibrary(.{
+            .name = "pam_rediwm_vault",
+            .linkage = .dynamic,
+            .root_module = b.createModule(.{ .target = target, .optimize = .fast, .link_libc = true, .sanitize_c = .off }),
+        });
+        vault_pam.root_module.addCSourceFile(.{ .file = b.path("src/dm/pam_vault_capture.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+        vault_pam.root_module.linkSystemLibrary("pam", .{});
+        const install_vault_pam = b.addInstallArtifact(vault_pam, .{
+            .dest_dir = .{ .override = .lib },
+            .dest_sub_path = "rediwm/pam_rediwm_vault.so",
+            .dylib_symlinks = false,
+        });
+        if (ctx.display_manager and ctx.login_session) b.getInstallStep().dependOn(&install_vault_pam.step);
+        b.step("pam-vault-adapter", "Build the optional local PAM vault capture adapter").dependOn(&install_vault_pam.step);
+    }
     b.step("rediwm-dm", "Build the display manager").dependOn(&daemon.step);
 
     const accounts_helper = b.addExecutable(.{

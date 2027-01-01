@@ -11,6 +11,7 @@ const discovery = @import("provider_discovery.zig");
 const startup = @import("startup_gate.zig");
 const secure = @import("../network/secure_allocator.zig").allocator;
 const channel = @import("prompt_channel.zig");
+const login_unlock = @import("login_unlock_attempt.zig");
 const wire = dbus.wire;
 const C = dbus.Connection;
 const bus = dbus.connection.bus_name;
@@ -23,6 +24,7 @@ pub const UI = struct {
     open: *const fn (*anyopaque, local.Ticket) bool,
     quiet: *const fn (*anyopaque) bool,
     close: *const fn (*anyopaque) void,
+    login_ready: ?*const fn (*anyopaque) void = null,
 };
 
 // Only the single filesystem socket in the login user's private runtime
@@ -203,6 +205,9 @@ pub const App = struct {
         msg.body.done() catch return self.fail();
         if (value != 1 or !self.gate.claimResult(self.claim, .primary_owner)) return self.fail();
         self.named = true;
+        // Before servicing application requests, permit the worker's one
+        // private login attempt. Ordinary test/UI hosts have no callback.
+        if (self.ui.login_ready) |ready| ready(self.ui.owner);
     }
 
     fn ownerChanged(raw: ?*anyopaque, conn: *C, message: wire.Message) !void {
@@ -253,6 +258,15 @@ pub const App = struct {
         try self.begin(null);
     }
 
+    /// Only the physical local shortcut requests password rotation. Lock
+    /// and retire any existing client sessions before collecting input.
+    pub fn manualRotate(self: *App) !void {
+        if (!self.named or self.blocked or self.ticket != null) return error.Unavailable;
+        if (try self.state.store.vault.store.presence() != .existing) return error.VaultMissing;
+        self.lock();
+        try self.beginMode(null, .rotate);
+    }
+
     fn begin(self: *App, id: ?u64) !void {
         if (!self.named or self.blocked or self.ticket != null) return error.Unavailable;
         const mode: local.Mode = switch (try self.state.store.vault.store.presence()) {
@@ -260,6 +274,11 @@ pub const App = struct {
             .existing => .unlock,
             .recovery_required => return error.RecoveryRequired,
         };
+        try self.beginMode(id, mode);
+    }
+
+    fn beginMode(self: *App, id: ?u64, mode: local.Mode) !void {
+        if (!self.named or self.blocked or self.ticket != null or (id != null and mode == .rotate)) return error.Unavailable;
         const ticket = try self.controller.begin(&self.state.store, mode, channel.nowMs(self.io));
         errdefer self.controller.retire();
         try self.prompt_timer.?.timerUpdate(@intCast(local.lifetime_ms));
@@ -269,12 +288,17 @@ pub const App = struct {
     }
 
     pub fn submit(self: *App, password: []const u8, confirmation: []const u8) !void {
+        return self.submitWithOld(password, confirmation, "");
+    }
+
+    pub fn submitWithOld(self: *App, password: []const u8, confirmation: []const u8, old_password: []const u8) !void {
         const ticket = self.ticket orelse return error.NoPrompt;
         errdefer self.cancelPrompt();
         self.invalidateChecks(null);
         const now = channel.nowMs(self.io);
         try self.controller.append(ticket, .password, now, password);
-        if (ticket.mode == .setup) try self.controller.append(ticket, .confirmation, now, confirmation);
+        if (ticket.mode != .unlock) try self.controller.append(ticket, .confirmation, now, confirmation);
+        if (ticket.mode == .rotate) try self.controller.append(ticket, .old_password, now, old_password);
         try self.controller.submit(&self.state.store, ticket, now);
         if (!self.quiet()) {
             self.state.lock();
@@ -291,6 +315,29 @@ pub const App = struct {
             self.fail();
             return error.Unavailable;
         };
+    }
+
+    fn loginCurrent(raw: *anyopaque) bool {
+        const self: *App = @ptrCast(@alignCast(raw));
+        return self.named and !self.blocked and self.ticket == null and
+            self.conn != null and !self.conn.?.closed and self.quiet();
+    }
+
+    /// Internal worker entry only, never registered on the bus. The caller
+    /// has already verified the originating root PAM relay and opt-in.
+    pub fn loginUnlock(self: *App, attempt: *login_unlock.Attempt, credential: []u8) void {
+        self.invalidateChecks(null);
+        const result = attempt.run(&self.state.store, .{
+            .enabled = true,
+            .normal_user_session = true,
+            .qualified_local_adapter = true,
+            .own_provider_verified = self.named,
+            .local_login_verified = true,
+            .method = .password,
+        }, credential, self, loginCurrent);
+        if (result != .authenticated) return;
+        self.state.change = .unlocked;
+        self.sync(self.conn.?) catch self.fail();
     }
 
     pub fn cancelPrompt(self: *App) void {
