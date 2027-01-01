@@ -102,8 +102,9 @@ pub fn announceLock(context: ?*anyopaque, locked: bool) callconv(.c) void {
     if (self.polkit.agent) |agent| {
         if (locked) agent.pauseForLock() else agent.resumeAfterLock();
     }
-    // retirePrivate clears the notification manager's game DND state.
-    const quiet = self.notifications.dnd or self.notifications.game_dnd;
+    // The panel also reports quiet while the lock itself hides it.
+    // Carry only genuine pre-lock game DND across release.
+    const quiet = self.lock_sound_quiet.changed(locked, self.notifications.dnd, self.notifications.game_dnd);
     if (locked) retirePrivate(self);
     if (self.power) |*power| power.lockChanged(locked);
     if (locked) self.sounds.lockChanged(true, quiet);

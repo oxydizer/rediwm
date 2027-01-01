@@ -264,3 +264,27 @@ test "event sounds: ending with work queued and a player running" {
     try f.service.play("bell", f.host.reply());
     try f.service.inspect(f.host.reply());
 }
+
+
+test "event sounds: hidden native panel during lock does not suppress unlock" {
+    var f: Fixture = undefined;
+    try f.init(recorder);
+    defer f.deinit();
+    const s = &f.service;
+    var quiet: @import("sound_policy.zig").LockQuiet = .{};
+    s.sessionReady(false);
+    // Ordinary desktop: lock hides the panel and sets the presentation
+    // game_dnd bit. Its duplicate lock receipt must not replace the snapshot.
+    s.lockChanged(true, quiet.changed(true, false, false));
+    f.host.blocked = true;
+    s.lockChanged(true, quiet.changed(true, false, true));
+    f.host.blocked = false;
+    s.lockChanged(false, quiet.changed(false, false, true));
+    try t.expectEqualStrings("screen-lock\nscreen-unlock", try f.played());
+    // Real DND and a previously quiet fullscreen game remain silent.
+    s.lockChanged(true, quiet.changed(true, true, false));
+    s.lockChanged(false, quiet.changed(false, true, true));
+    s.lockChanged(true, quiet.changed(true, false, true));
+    s.lockChanged(false, quiet.changed(false, false, true));
+    try t.expectEqualStrings("", try f.played());
+}
