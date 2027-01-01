@@ -2,6 +2,7 @@
 // resources it creates on them. All queue access is on the compositor thread.
 #include "internal.h"
 #include "../platform/dmabuf_sync.h"
+#include <wlr/backend/headless.h>
 
 bool vk_ok(struct vk_device *device, VkResult result, const char *operation) {
     if (result == VK_SUCCESS) return true;
@@ -153,23 +154,33 @@ static bool fp16_supported(struct vk_device *device) {
     return (props.optimalTilingFeatures & required) == required;
 }
 
-// Settings may be opened after workers have started. Probe the actual render
-// node directly, without changing WLR_RENDERER or creating an output pass.
-static bool probe_device(int fd, struct wlr_allocator *allocator) {
+// The executable's isolated capability helper owns this entire graph. It
+// deliberately uses a fresh render-node fd and the matching renderer's own
+// allocator; no live compositor allocator, context or KMS backend crosses
+// the process boundary. Keep this test equal to the old capability criteria.
+static bool probe_device(int fd) {
     if (fd < 0) return false;
-    struct wlr_renderer *renderer = wlr_vk_renderer_create_with_drm_fd(fd);
-    if (!renderer) return false;
-    struct vk_device candidate = {.renderer = renderer,
-                                  .allocator = allocator,
-                                  .dev = wlr_vk_renderer_get_device(renderer),
-                                  .physical = wlr_vk_renderer_get_physical_device(renderer)};
-    bool available = load_interop(&candidate);
-    if (available) {
-        struct wlr_buffer *buffer = vk_allocate_buffer(&candidate, DRM_FORMAT_ARGB8888, 1, 1);
-        available = exchange_supported(buffer);
-        if (buffer) wlr_buffer_drop(buffer);
+    struct wl_event_loop *loop = wl_event_loop_create();
+    if (!loop) return false;
+    struct wlr_backend *backend = wlr_headless_backend_create(loop);
+    struct wlr_renderer *renderer = backend ? wlr_vk_renderer_create_with_drm_fd(fd) : NULL;
+    struct wlr_allocator *allocator = renderer ? wlr_allocator_autocreate(backend, renderer) : NULL;
+    bool available = false;
+    if (allocator) {
+        struct vk_device candidate = {.renderer = renderer,
+                                      .allocator = allocator,
+                                      .dev = wlr_vk_renderer_get_device(renderer),
+                                      .physical = wlr_vk_renderer_get_physical_device(renderer)};
+        if (load_interop(&candidate)) {
+            struct wlr_buffer *buffer = vk_allocate_buffer(&candidate, DRM_FORMAT_ARGB8888, 1, 1);
+            available = exchange_supported(buffer);
+            if (buffer) wlr_buffer_drop(buffer);
+        }
+        wlr_allocator_destroy(allocator);
     }
-    wlr_renderer_destroy(renderer);
+    if (renderer) wlr_renderer_destroy(renderer);
+    if (backend) wlr_backend_destroy(backend);
+    wl_event_loop_destroy(loop);
     return available;
 }
 

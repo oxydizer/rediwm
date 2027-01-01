@@ -19,7 +19,7 @@ struct scene_driver_policy { bool automatic, hdr_cursor; };
 struct scene_vk_backend {
     bool (*automatic_candidate)(void);
     struct scene_driver_policy (*policy)(struct wlr_renderer *);
-    bool (*probe)(int drm_fd, struct wlr_allocator *);
+    bool (*probe)(int drm_fd);
     bool (*matches)(struct wlr_renderer *);
     struct vk_device *(*create)(struct wlr_renderer *, struct wlr_allocator *, struct wl_event_loop *);
     void (*destroy)(struct vk_device *);

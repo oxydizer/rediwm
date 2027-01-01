@@ -12,7 +12,6 @@ const Server = @import("../Server.zig");
 extern "c" fn setenv([*:0]const u8, [*:0]const u8, c_int) c_int;
 extern "c" fn unsetenv([*:0]const u8) c_int;
 extern fn rediwm_renderer_is_vulkan(renderer: *wlr.Renderer) bool;
-extern fn rediwm_vulkan_available(drm_fd: c_int, allocator: *wlr.Allocator) bool;
 extern fn rediwm_vulkan_built() bool;
 extern fn rediwm_vulkan_automatic_candidate() bool;
 const DriverPolicy = extern struct { automatic: bool, hdr_cursor: bool };
@@ -89,10 +88,8 @@ pub fn select(setting: RenderingBackend, force_gles: bool, backend: *wlr.Backend
     return create(.gles2, backend, loop, io, kms);
 }
 
-pub fn available(server: *Server) bool {
-    if (server.vulkan_available) |supported| return supported;
-    server.vulkan_available = rediwm_vulkan_available(server.renderer.getDrmFd(), server.allocator);
-    return server.vulkan_available.?;
+pub fn available(server: *Server) @import("vulkan_probe.zig").Availability {
+    return server.vulkan_probe.available(server);
 }
 
 pub fn deviceLost(listener: *wl.Listener(void)) void {

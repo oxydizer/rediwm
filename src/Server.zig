@@ -107,6 +107,7 @@ renderer_hdr_cursor: bool = false,
 renderer_device_lost: bool = false,
 renderer_lost: wl.Listener(void) = .init(@import("server/renderer.zig").deviceLost),
 vulkan_available: ?bool = null,
+vulkan_probe: @import("server/vulkan_probe.zig").Probe = .{},
 // GPU timestamps cost three context switches and a flush on every frame, so
 // the timer starts with the first performance-stats request and stops again
 // once requests stop (see ensureGpuTimer/expireGpuTimer).

@@ -315,6 +315,7 @@ pub fn build(b: *std.Build) void {
         break :blk true;
     };
     support.addVulkan(compositor.root_module, vulkan);
+    compositor.root_module.addCSourceFile(.{ .file = b.path("src/server/vulkan_probe.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     const shader_mode = b.option(enum { committed, regenerate }, "shaders", "Source of SPIR-V shader binaries") orelse .committed;
     const shader_embed = b.addSystemCommand(&.{"python3"});
     shader_embed.addFileArg(b.path("tools/scene_shaders.py"));

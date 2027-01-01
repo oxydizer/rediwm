@@ -167,8 +167,8 @@ bool rediwm_vulkan_automatic_candidate(void) {
 struct scene_driver_policy rediwm_driver_policy(struct wlr_renderer *renderer) {
     return rediwm_renderer_is_vulkan(renderer) ? scene_vk.policy(renderer) : (struct scene_driver_policy){0};
 }
-bool rediwm_vulkan_available(int drm_fd, struct wlr_allocator *allocator) {
-    return scene_vk.probe && scene_vk.probe(drm_fd, allocator);
+bool rediwm_vulkan_probe_device(int drm_fd) {
+    return scene_vk.probe && scene_vk.probe(drm_fd);
 }
 bool rediwm_vulkan_built(void) { return scene_vk.matches != NULL; }
 struct rediwm_upload_observer rediwm_scene_renderer_upload_observer(struct rediwm_scene_renderer *r) {

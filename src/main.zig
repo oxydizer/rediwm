@@ -35,6 +35,9 @@ pub fn main(init: std.process.Init) void {
     // Real time inherited across exec (a restart, a late RTKit grant) has lost
     // the runtime guard's handler: drop it, or guard it, or do not start.
     @import("platform").scheduling.lowerAmbientNiceCapability();
+    // This branch runs before loading config, using Wayland, or creating
+    // ordinary compositor threads. It never starts a compositor or session.
+    @import("server/vulkan_probe.zig").maybeRunHelper(init.minimal.args.vector);
     if (@import("platform").scheduling.supports_elevation) {
         if (@import("scheduling.zig").protectInheritedScheduling(.{})) |inherited| {
             if (inherited == .guarded) log.warn("cannot leave inherited real-time scheduling; running it under the runtime guard", .{});

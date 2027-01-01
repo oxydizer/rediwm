@@ -106,6 +106,7 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     ui_tests_module.addCSourceFile(.{ .file = b.path("tests/auth_test.c"), .flags = &.{ "-std=c11", "-DREDIWM_AUTH_EMBEDDED_TEST" } });
     ui_tests_module.addCSourceFile(.{ .file = b.path("src/polkit/native.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     support.addVulkan(ui_tests_module, ctx.vulkan);
+    ui_tests_module.addCSourceFile(.{ .file = b.path("src/server/vulkan_probe.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     ui_tests_module.addIncludePath(ctx.shader_headers);
     addGlass(b, ui_tests_module, false);
     ui_tests_module.addCSourceFile(.{ .file = b.path("src/gpu_timing.c"), .flags = &.{"-std=c11"} });

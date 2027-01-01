@@ -8,6 +8,8 @@ const log = std.log.scoped(.compositor);
 const Server = @import("../Server.zig");
 
 pub fn deinit(server: *Server) void {
+    // Cancel the isolated renderer check while its event loop is still live.
+    server.vulkan_probe.deinit();
     server.proxy_store.deinit();
     if (server.layout_jobs) |worker| {
         server.layout_jobs = null;
