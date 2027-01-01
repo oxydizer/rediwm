@@ -356,6 +356,8 @@ const Frame = struct {
     // One independently committed, opaque client body observed at full size
     // before a strip resize. This is visual state, never input authority.
     content_child: ?*Surface = null,
+    // An opaque body demonstrated by the mapped window before a seam drag.
+    body_opaque: bool = false,
     content_pending: ?struct { client: ContentRect, automatic: Box, horizontal: bool } = null,
     content_backing: View = .{},
     content_color: ?u32 = null,
@@ -403,6 +405,7 @@ const Frame = struct {
         f.hideStrips();
         f.hideContentBacking();
         f.content_child = null;
+        f.body_opaque = false;
         f.content_pending = null;
         f.hideSeams(0);
         f.control = null;
@@ -634,6 +637,24 @@ fn contentGap(kept: ContentRect, covered: ContentRect, horizontal: bool) ?Conten
     return null;
 }
 
+// The root's opaque declaration may use XDG window geometry with a shadow
+// margin. It is only evidence for a temporary visual backing, never occlusion.
+fn rootBodyOpaque(s: *Surface, full: ContentRect) bool {
+    if (s.opaque_region == null or full.width <= 0 or full.height <= 0) return false;
+    const x = @as(i64, full.x) - s.tree.*.node.x;
+    const y = @as(i64, full.y) - s.tree.*.node.y;
+    var box: c.pixman_box32_t = .{
+        .x1 = std.math.cast(i32, x) orelse return false,
+        .y1 = std.math.cast(i32, y) orelse return false,
+        .x2 = std.math.cast(i32, x + full.width) orelse return false,
+        .y2 = std.math.cast(i32, y + full.height) orelse return false,
+    };
+    if (c.pixman_region32_contains_rectangle(s.opaque_region, &box) == c.PIXMAN_REGION_IN) return true;
+    if (full.width <= 1) return false;
+    box.x2 -= 1;
+    return c.pixman_region32_contains_rectangle(s.opaque_region, &box) == c.PIXMAN_REGION_IN;
+}
+
 fn learnContentChild(s: *Surface, f: *Frame, full: ContentRect) void {
     f.content_pending = null;
     f.content_child = null;
@@ -647,6 +668,7 @@ fn learnContentChild(s: *Surface, f: *Frame, full: ContentRect) void {
         }
         f.content_child = child;
     }
+    f.body_opaque = f.content_child != null or rootBodyOpaque(s, full);
     f.hideContentBacking();
 }
 
@@ -656,8 +678,24 @@ fn syncContentBacking(s: *Surface, f: *Frame, placement: ?pair.Plan, actual: Box
     if (s.server.*.locker != null or s.server.*.capture_suspended) {
         f.content_pending = null;
         f.content_child = null;
+        f.body_opaque = false;
         f.hideContentBacking();
         return true;
+    }
+    // Like Classic's temporary resize backing, place a themed underlay
+    // behind an already proven opaque body. A child buffer, viewport and
+    // opaque-region declaration can all advance independently. Do not
+    // let one of them retire the backing during the actual seam drag.
+    if (placement) |plan| {
+        if (plan.shaped and s.staged_edge != 0 and f.body_opaque) {
+            const desired: ContentRect = .{ .x = plan.client.x, .y = plan.client.y, .width = plan.client.width, .height = plan.client.height };
+            if (f.content_child != null) f.content_pending = .{
+                .client = desired,
+                .automatic = s.automatic_box,
+                .horizontal = s.staged_edge == c.XDG_TOPLEVEL_RESIZE_EDGE_LEFT or s.staged_edge == c.XDG_TOPLEVEL_RESIZE_EDGE_RIGHT,
+            };
+            return paintContentBacking(s, f, desired);
+        }
     }
     var kept: ContentRect = undefined;
     var horizontal: bool = undefined;
@@ -728,6 +766,10 @@ fn syncContentBacking(s: *Surface, f: *Frame, placement: ?pair.Plan, actual: Box
         .automatic = s.automatic_box,
         .horizontal = horizontal,
     };
+    return paintContentBacking(s, f, if (f.body_opaque) kept else gap);
+}
+
+fn paintContentBacking(s: *Surface, f: *Frame, gap: ContentRect) bool {
     const v = &f.content_backing;
     if (v.buffer == null) {
         v.buffer = c.rediwm_buffer_create_bound(s.tree, null, null) orelse return false;
@@ -919,6 +961,7 @@ pub fn sync(s: *Surface) bool {
     }
     if (f.map_id != s.map_id) {
         f.content_child = null;
+        f.body_opaque = false;
         f.content_pending = null;
         f.hideContentBacking();
         f.control = null;
