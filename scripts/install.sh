@@ -187,6 +187,7 @@ LIMIT = 16 * 1024 * 1024
 # the unprivileged dry-run. Update this pin with future root installer edits.
 INSTALLERS = {
     "0239f844e1d8c9293e940c4f26b74331926d00dd5d2fc3e251bb6893e8ea6d7e",
+    "6ac39165227cab26c843556fc35a28fefc3f45c04a978e7e75f9fd7d0c575e7e",
     "8d7d824112e9bc83369a48587e54385015a8d1bb2eadfcf7ae5c78a67d0f9cff",
     "b879af07b020306ddeffb54e40bebd9887a50dc82774abb1e7c2b5cebfa7b272",
     "4a57159ea30753856443eb10580f6f0c553af4b559f0d2b78d4d6d810deeae7d",

@@ -51,6 +51,8 @@ install -Dm644 "$release_dir/share/icons/hicolor/scalable/apps/rediwm-monitor.sv
 install -Dm644 "$release_dir/share/applications/rediwm-calculator.desktop" "${datadir}/applications/rediwm-calculator.desktop"
 install -Dm644 "$release_dir/share/applications/rediwm-logs.desktop" "${datadir}/applications/rediwm-logs.desktop"
 install -Dm644 "$release_dir/share/icons/hicolor/scalable/apps/rediwm-calculator.svg" "${datadir}/icons/hicolor/scalable/apps/rediwm-calculator.svg"
+install -Dm644 "$release_dir/share/applications/rediwm-paint.desktop" "${datadir}/applications/rediwm-paint.desktop"
+install -Dm644 "$release_dir/share/icons/hicolor/scalable/apps/rediwm-paint.svg" "${datadir}/icons/hicolor/scalable/apps/rediwm-paint.svg"
 install -Dm644 "$release_dir/share/icons/hicolor/256x256/apps/rediwm-logs.png" "${datadir}/icons/hicolor/256x256/apps/rediwm-logs.png"
 install -Dm644 "$release_dir/share/applications/rediwm-widget-factory.desktop" "${datadir}/applications/rediwm-widget-factory.desktop"
 install -Dm644 "$release_dir/share/icons/hicolor/scalable/apps/rediwm-widget-factory.svg" "${datadir}/icons/hicolor/scalable/apps/rediwm-widget-factory.svg"

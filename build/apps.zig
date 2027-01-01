@@ -14,6 +14,8 @@ pub const Apps = struct {
     monitor: *std.Build.Step.Compile,
     logs: *std.Build.Step.Compile,
     calculator: *std.Build.Step.Compile,
+    paint: *std.Build.Step.Compile,
+    paint_test: *std.Build.Step,
     widget_factory: *std.Build.Step.Compile,
     theme_editor: *std.Build.Step.Compile,
     settings: *std.Build.Step.Compile,
@@ -216,6 +218,22 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step, image_worker_step:
     const logs = utility(ctx, "logs", "logs", "RediLogs");
     logs.root_module.addImport("c_logs", support.cHeader(b, target, optimize, b.path("src/c/logs.h"), &.{}));
     const calculator = utility(ctx, "calculator", "calculator", "Calculator");
+    const paint = utility(ctx, "paint", "paint", "Paint");
+    const paint_tests = b.createModule(.{
+        .root_source_file = b.path("src/paint_tests.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    for ([_]*std.Build.Module{ paint.root_module, paint_tests }) |module| {
+        ctx.appImports(module);
+        module.addImport("dbus", ctx.dbus_mod);
+        if (module == paint_tests) module.addImport("wayland", wayland);
+        module.addCSourceFile(.{ .file = b.path("src/paint/export_codec.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+        inline for (.{ "libjpeg", "libwebp", "wayland-server" }) |lib| module.linkSystemLibrary(lib, .{});
+    }
+    const paint_test = b.step("test-paint", "Test Paint strokes, layers, project codecs and editing history");
+    paint_test.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = paint_tests })).step);
     // Every shared control in every state, for theme authors and the theme editor.
     const widget_factory = utility(ctx, "widget-factory", "widget_factory", "Widget Factory");
     // Theme packs: the Material, each item's tokens, the TOML, a nested preview session.
@@ -329,7 +347,7 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step, image_worker_step:
     settings.root_module.linkSystemLibrary("libpulse", .{});
     if (target.result.os.tag != .linux) support.addWallpaperCodec(b, settings.root_module);
     settings.root_module.addCSourceFile(.{ .file = b.path("src/polkit/native.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-    return .{ .files = files, .images = images, .monitor = monitor, .calculator = calculator, .logs = logs, .widget_factory = widget_factory, .theme_editor = theme_editor, .settings = settings, .drop = drop, .clock = clock, .fonts = fonts, .flow = flow, .rediterm = rediterm, .editor = editor, .pdf = pdf, .share_picker = share_picker };
+    return .{ .files = files, .images = images, .monitor = monitor, .calculator = calculator, .paint = paint, .paint_test = paint_test, .logs = logs, .widget_factory = widget_factory, .theme_editor = theme_editor, .settings = settings, .drop = drop, .clock = clock, .fonts = fonts, .flow = flow, .rediterm = rediterm, .editor = editor, .pdf = pdf, .share_picker = share_picker };
 }
 
 /// The native desktop needs this worker even without the standalone apps.
