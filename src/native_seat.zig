@@ -406,6 +406,7 @@ export fn seat_finish(finished: ?*Seat) void {
     windows.resetMenu(seat);
     seat.server.*.snap_preview_target = null;
     seat.server.*.forget_grab = null;
+    if (comptime @hasDecl(@import("root"), "Host")) @import("native_magnetic.zig").stop(seat);
     seat.grab = .{};
     seat.hover = null;
     seat.focus = null;

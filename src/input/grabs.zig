@@ -339,6 +339,36 @@ fn manualHalfPeer(input: *Input, toplevel: *Toplevel, edges: resize.Edges) ?*Top
     return found;
 }
 
+const magnetic = @import("magnetic.zig");
+
+pub fn peerSession(input: *Input, toplevel: *Toplevel, peer_toplevel: *Toplevel, edges: resize.Edges, joining: bool) Input.ResizePeerSession {
+    const peer_geom = peer_toplevel.clientGeometry();
+    const peer_target = peer_toplevel.tile_target.?;
+    const peer_client_w = if (!joining and peer_geom.width > 0) peer_geom.width else peer_target.width;
+    const peer_client_h = if (!joining and peer_geom.height > 0) peer_geom.height else peer_target.height;
+    const peer_edges: resize.Edges = .{
+        .left = edges.right,
+        .right = edges.left,
+    };
+    const peer_snapshot = resize.createSnapshot(
+        panorama.worldFor(toplevel, input.cursor.x, input.cursor.y).x / peer_toplevel.worldScale(),
+        panorama.worldFor(toplevel, input.cursor.x, input.cursor.y).y / peer_toplevel.worldScale(),
+        peer_toplevel.x,
+        peer_toplevel.y,
+        peer_client_w,
+        peer_client_h,
+        peer_toplevel.titlebarHeight(),
+        peer_toplevel.borderWidth(),
+        peer_toplevel.footerHeight(),
+        peer_edges,
+    );
+    return .{
+        .toplevel = peer_toplevel,
+        .snapshot = peer_snapshot,
+        .latest_desired_size = .{ .width = peer_client_w, .height = peer_client_h },
+    };
+}
+
 pub fn startResize(
     input: *Input,
     toplevel: *Toplevel,
@@ -368,7 +398,9 @@ pub fn startResize(
     // still converts the active tile into a floating window.
     const layout_before = toplevel.layout();
     const layout_gesture = @import("../layout_undo.zig").beginGesture(input.server, toplevel.workspace_id);
-    if (peer == null) toplevel.leaveLayout();
+    const waiting = peer == null and magnetic.canArm(input, toplevel, edges);
+    std.log.scoped(.magnetic).debug("resize tile={any} left={} right={} waiting={} paired={}", .{ toplevel.tile, edges.left, edges.right, waiting, peer != null });
+    if (peer == null and !waiting) toplevel.leaveLayout();
     input.server.world.focus(toplevel);
     toplevel.finishZoomAnimation();
     toplevel.finishMoveAnimation();
@@ -412,33 +444,7 @@ pub fn startResize(
 
     // The peer tracks the same pointer, but resizes its opposite edge:
     // growing one half therefore shrinks the other by the same amount.
-    const peer_session: ?Input.ResizePeerSession = if (peer) |peer_toplevel| blk: {
-        const peer_geom = peer_toplevel.clientGeometry();
-        const peer_target = peer_toplevel.tile_target.?;
-        const peer_client_w = if (peer_geom.width > 0) peer_geom.width else peer_target.width;
-        const peer_client_h = if (peer_geom.height > 0) peer_geom.height else peer_target.height;
-        const peer_edges: resize.Edges = .{
-            .left = edges.right,
-            .right = edges.left,
-        };
-        const peer_snapshot = resize.createSnapshot(
-            panorama.worldFor(toplevel, input.cursor.x, input.cursor.y).x / peer_toplevel.worldScale(),
-            panorama.worldFor(toplevel, input.cursor.x, input.cursor.y).y / peer_toplevel.worldScale(),
-            peer_toplevel.x,
-            peer_toplevel.y,
-            peer_client_w,
-            peer_client_h,
-            peer_toplevel.titlebarHeight(),
-            peer_toplevel.borderWidth(),
-            peer_toplevel.footerHeight(),
-            peer_edges,
-        );
-        break :blk .{
-            .toplevel = peer_toplevel,
-            .snapshot = peer_snapshot,
-            .latest_desired_size = .{ .width = peer_client_w, .height = peer_client_h },
-        };
-    } else null;
+    const peer_session: ?Input.ResizePeerSession = if (peer) |peer_toplevel| peerSession(input, toplevel, peer_toplevel, edges, false) else null;
 
     const gen = input.next_session_generation;
     input.next_session_generation += 1;
@@ -457,6 +463,7 @@ pub fn startResize(
         .dirty = false,
         .pacing_output = pacing_output,
     };
+    if (waiting) magnetic.arm(input);
     if (!input.resize_session.?.presentsPair()) @import("../effects/window_move.zig").startResize(toplevel);
 
     toplevel.setResizing(true);
@@ -477,6 +484,10 @@ pub fn startResize(
 }
 
 pub fn finishResize(input: *Input) void {
+    if (input.resize_session) |active| {
+        if (active.magnet.timer != null) std.log.scoped(.magnetic).debug("released before docking", .{});
+    }
+    magnetic.stop(input);
     const session = &(input.resize_session orelse return);
     const toplevel = session.toplevel;
     @import("../effects/window_move.zig").stop(input.server);
@@ -539,7 +550,9 @@ pub fn finishResize(input: *Input) void {
 }
 
 pub fn cancelResize(input: *Input) void {
-    const session = input.resize_session orelse return;
+    magnetic.stop(input);
+    var session = input.resize_session orelse return;
+    if (session.magnet.previous_height) |height| session.snapshot.initial_client_height = height;
     const toplevel = session.toplevel;
     const peer = session.peer;
     @import("../effects/window_move.zig").cancelFor(input.server, toplevel.id);
@@ -568,6 +581,7 @@ pub fn cancelResize(input: *Input) void {
             );
             pair.toplevel.setPosition(pair.snapshot.initial_frame_x, pair.snapshot.initial_frame_y);
             if (session.presentsPair()) @import("../toplevel/paired_resize.zig").cancel(pair.toplevel, pair.snapshot);
+            if (session.magnet.joined) pair.toplevel.untile();
         }
     }
     input.processCursorMotion(0);

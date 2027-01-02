@@ -8,6 +8,7 @@ pub const frame_placement = @import("frame_placement.zig");
 pub const geometry = @import("geometry.zig");
 pub const initial_placement = @import("initial_placement.zig");
 pub const layout_undo = @import("layout_undo.zig");
+pub const magnetic = @import("magnetic.zig");
 pub const media_keys = @import("media_keys.zig");
 pub const overview = @import("overview.zig");
 pub const paired_presentation = @import("paired_presentation.zig");
@@ -37,6 +38,7 @@ test {
     _ = geometry;
     _ = initial_placement;
     _ = layout_undo;
+    _ = magnetic;
     _ = media_keys;
     _ = overview;
     _ = paired_presentation;

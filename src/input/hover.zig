@@ -74,7 +74,7 @@ pub fn setBorderGlowTarget(input: *Input, target: ?*Toplevel) void {
     setBorderGlowPair(input, target, null);
 }
 
-fn setBorderGlowPair(input: *Input, first: ?*Toplevel, second: ?*Toplevel) void {
+pub fn setBorderGlowPair(input: *Input, first: ?*Toplevel, second: ?*Toplevel) void {
     for ([_]?*Toplevel{ input.glow_toplevel, input.glow_peer }) |old| {
         if (old) |previous| {
             if (previous != first and previous != second) previous.setGlow(null);
