@@ -219,7 +219,9 @@ pub const App = struct {
     pub const damageStrip = controls.damageStrip;
 
     pub fn getTitle(self: *App) [*:0]const u8 {
-        return self.title orelse if (self.current()) |tab| tab.name() else "RediTerm";
+        const tab = self.current() orelse return self.title orelse "RediTerm";
+        if (tab.exit_title[0] != 0) return tab.name();
+        return self.title orelse tab.name();
     }
 
     pub fn invalidateComposition(self: *App) void {

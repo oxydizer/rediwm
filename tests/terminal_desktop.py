@@ -66,7 +66,8 @@ printf '\033[48;2;230;30;50m            \033[0m\nBuild failed\n'; exit 17""",
 
     image = wait_for(capture_held, "held terminal lost the command's final output")
     assert app.poll() is None
-    assert next(w for w in ipc.get_windows() if w["id"] == wid)["title"] == title
+    wait_for(lambda: any(w["id"] == wid and w["title"] == f"Exited (17) · {title}"
+                         for w in ipc.get_windows()), "held command lost the supplied title or exit status")
     box = ipc.get_window_debug(wid)["client_box"]
     scale = image.width / ipc.get_outputs()[0]["logical_width"]
     point = (round((box["x"] + box["width"] // 2) * scale),

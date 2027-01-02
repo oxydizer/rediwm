@@ -9,7 +9,7 @@ const usage =
     \\
     \\Starts your shell in the current directory, or runs COMMAND in the first tab.
     \\
-    \\  --hold                     Keep the first tab open after its process exits
+    \\  --hold                     Keep the first tab open and show its exit status
     \\  --working-directory DIR    Start in DIR
     \\  --title TITLE              Set the window title
     \\  --app-id APP_ID            Set the Wayland application ID

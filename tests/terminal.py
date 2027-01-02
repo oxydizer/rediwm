@@ -654,6 +654,15 @@ def main():
                 assert read("tty.txt").startswith("/dev/pts/"), read("tty.txt")
                 assert app.wait(timeout=5) == 0
 
+                app = launch("--hold", "-e", "sh", "-c", "exit 0")
+                ipc.wait_for("window_mapped", app_id="rediwm-terminal")
+                title("Exited (0) · RediTerm")
+                held = windows()[0]["id"]
+                ipc.focus_window(held)
+                chord(CTRL, SHIFT, KEY_W)
+                ipc.wait_for("window_closed", window_id=held)
+                assert app.wait(timeout=5) == 0
+
                 # Full-screen programs probe the theme and paint with both indexed and RGB colors.
                 app = launch("-e", sys.executable, "-c", COLOR_PROBE)
                 ipc.wait_for("window_mapped", app_id="rediwm-terminal")
