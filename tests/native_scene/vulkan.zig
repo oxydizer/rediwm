@@ -459,7 +459,12 @@ export fn vkUpdateDescriptorSets(_: Handle, count: u32, writes: [*]const c.VkWri
             // Uniforms are complete before their set is written.
             mixBytes(buffer.offset, buffer.range);
             if (strip_probe) |*probe| {
+                if (probe.check_owner and buffer.range == @sizeOf(c.struct_shaped_uniforms)) {
+                    probe.shaped += 1;
+                    if (probe.shaped == 2) probe.controls_view = number(writes[0].pImageInfo[0].imageView);
+                }
                 if (buffer.range == @sizeOf(c.struct_ribbon_uniforms)) {
+                    if (probe.check_owner) probe.strip_view = number(writes[0].pImageInfo[0].imageView);
                     probe.writes += 1;
                     @memcpy(std.mem.asBytes(&probe.params), staging[@intCast(buffer.offset)..][0..@sizeOf(c.struct_ribbon_uniforms)]);
                 }
@@ -611,7 +616,14 @@ export fn vkCmdBindDescriptorSets(_: Handle, point: u32, layout: Handle, first: 
 }
 export fn vkCmdDraw(_: Handle, vertices: u32, instances: u32, vertex: u32, instance: u32) void {
     if (strip_probe) |*probe| {
-        if (vertices == 6) probe.draws += 1;
+        if (vertices == 6) {
+            probe.draws += 1;
+            probe.before = probe.quad_count;
+            probe.clip = probe.scissor;
+        } else if (vertices == 4) {
+            if (probe.check_owner and probe.vertex_offset != 0) problem("quad retained vertex offset {d}", probe.vertex_offset);
+            probe.quad_count += 1;
+        }
     }
     log(.command, .{ vertices, instances, vertex, instance });
 }
@@ -1002,6 +1014,13 @@ test "polar preview records full rotated crop, border and isolated filtering in 
 extern fn replay_popup_strip(server: *Server, mesh: *const c.struct_rediwm_ribbon, box: Box) bool;
 var strip_probe: ?struct {
     vertex_offset: u64 = 0,
+    check_owner: bool = false,
+    quad_count: usize = 0,
+    before: usize = 0,
+    clip: c.VkRect2D = .{},
+    controls_view: usize = 0,
+    strip_view: usize = 0,
+    shaped: usize = 0,
     pipelines: usize = 0,
     writes: usize = 0,
     draws: usize = 0,
@@ -1077,6 +1096,52 @@ test "procedural popup strip inherits damage, uploads once per frame and leaves 
             try expect(c.vulkan_frame(&server));
             try expect(probe.vertex_offset == 0);
             try expect(probe.pipelines == 1 and probe.writes == 2 and probe.draws == 2);
+
+            // Installed route, with a background, blur, 8x8 selector at
+            // 125% and a later ordinary leaf. Keep the tail replay above.
+            probe.* = .{ .check_owner = true };
+            c.wl_list_init(&server.captures);
+            server.head_count = 1;
+            server.heads[0].pixels = full_frame(&server);
+            server.damage = full_frame(&server);
+            var owner = view;
+            owner.box = .{ .width = 8, .height = 8 };
+            owner.item.width = 8;
+            owner.item.height = 8;
+            const controls = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 8, 8, null, 0).?;
+            defer _ = c.pixman_image_unref(controls);
+            mesh.edge = 5;
+            const layer: c.struct_workspace_smoke = .{ .owner = &owner, .controls = controls, .mesh = mesh };
+            server.workspace_smoke = &layer;
+            defer server.workspace_smoke = null;
+            var stack = [_]c.struct_scene_draw{ draw, .{
+                .view = &owner,
+                .target = .{ .x = 2, .y = 3, .width = 10, .height = 10 },
+                .source = .{ .width = 8, .height = 8, .dest_width = 8, .dest_height = 8 },
+                .backdrop = .{ .sigma = 1, .saturation = 1 },
+            }, draw };
+            server.draws = .{ .data = &stack, .size = @sizeOf(@TypeOf(stack)), .alloc = @sizeOf(@TypeOf(stack)) };
+            try expect(c.vulkan_frame(&server));
+            // Background + both blur axes + backdrop, strip, controls + later quad.
+            try expect(probe.draws == 1 and probe.before == 4 and probe.quad_count == 6);
+            try expect(probe.controls_view != 0 and probe.controls_view == probe.strip_view);
+            try expect(probe.clip.offset.x == 2 and probe.clip.offset.y == 3);
+            try expect(probe.clip.extent.width == 10 and probe.clip.extent.height == 10);
+            try expect(probe.scissor.extent.width == 16 and probe.vertex_offset == 0);
+            try std.testing.expectEqualDeep([4]f32{ 10, 5, 1, 12.5 }, probe.vertices[3]);
+            stack[1].backdrop = .{};
+            server.damage = .{ .x = 7, .y = 8, .width = 8, .height = 8 };
+            try expect(c.vulkan_frame(&server));
+            try expect(probe.draws == 2 and probe.clip.offset.x == 7 and probe.clip.extent.width == 5);
+            server.capture_suspended = true;
+            try expect(c.vulkan_frame(&server));
+            server.capture_suspended = false;
+            server.guard_view = &owner;
+            try expect(c.vulkan_frame(&server));
+            server.guard_view = null;
+            server.heads[0].hdr_white = 100;
+            try expect(c.vulkan_frame(&server));
+            try expect(probe.draws == 2);
         }
         try expect(objects.count() == 0);
     }

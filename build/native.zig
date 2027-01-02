@@ -68,6 +68,7 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
         "scene_graph.h",
         "scene_sector.h",
         "surface_layout.h",
+        "ribbon.h",
     }) |name| archive.addFileInput(b.path(b.fmt("src/{s}", .{name})));
     archive.addFileInput(b.path("src/native/protocols.h"));
     archive.addFileInput(b.path("src/native/layer.h"));

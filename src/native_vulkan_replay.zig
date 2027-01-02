@@ -1,5 +1,5 @@
-//! Entry point linked only into test-vulkan. The ordinary server has no
-//! effect admission, scene flags or foreign submission endpoint.
+//! Only test-vulkan can append a standalone tail strip. Installed strips
+//! require the compositor-owned workspace controls and their scene draw.
 const c = @import("native_scene");
 const Vulkan = @import("native_vulkan.zig");
 

@@ -108,6 +108,8 @@ revision: ?u64 = null,
 dirty: bool = true,
 configured_material: ?material.Look = null,
 configured_popup: ?material.Look = null,
+configured_smoke: ?material.Look = null,
+workspace_smoke: ?material.Look = null,
 popup_backdrop: native.struct_native_backdrop = .{},
 active_material: ?material.Look = null,
 hover: u64 = 0,
@@ -627,10 +629,15 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
     }
     if (self.dirty) self.arrange();
     self.syncPopup(result.panel_material);
+    self.syncSmoke(result.workspace_smoke);
     result.* = .{ .x = self.box.x, .y = self.box.y, .width = self.box.width, .height = self.box.height, .work_x = self.work.x, .work_y = self.work.y, .work_width = self.work.width, .work_height = self.work.height, .desktop_gone = gone };
     const tip = if (self.activeMenu() == .start) self.start.tip else Box{};
     const frame = self.slide.step(self.activeMenu(), self.menuBox(), tip, self.menuBox().width > 0, self.position, ui.anim.nowMs(), delay);
     const menu = frame.box;
+    if (self.workspace_smoke != null and !frame.retained) {
+        result.smoke_context = self;
+        result.paint_smoke = paintSmoke;
+    }
     result.menu_dx = frame.offset[0];
     result.menu_dy = frame.offset[1];
     result.menu_fade = frame.fade;
@@ -652,7 +659,7 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
 
 fn configureMaterial(self: *Bar, prefs: config.loader.CompositorConfig) void {
     self.configured_material = material.resolveTaskbar(prefs, true);
-    // Disabling motion alone would still select a static smoke mesh.
+    self.configured_smoke = if (prefs.popup_material == .smoke) material.resolve(prefs, true, false) else null;
     self.configured_popup = if (prefs.popup_material == .smoke) null else material.resolve(prefs, true, false);
 }
 
@@ -685,6 +692,41 @@ fn syncPopup(self: *Bar, available: bool) void {
         self.popup_backdrop = next;
         self.dirty = true;
     }
+}
+
+fn syncSmoke(self: *Bar, available: bool) void {
+    const wanted = if (available and !self.capturing and !self.picker.retiring and
+        self.activeMenu() == .workspace_menu) self.configured_smoke else null;
+    if (std.meta.eql(self.workspace_smoke, wanted)) return;
+    self.workspace_smoke = wanted;
+    self.dirty = true;
+}
+
+// The ordinary menu stays intact for capture, CPU and renderer fallback.
+// Only the extra controls image omits the body. Both are immutable uploads.
+fn paintSmoke(context: ?*anyopaque, pixels: [*c]u32, raw: ?*anyopaque) callconv(.c) bool {
+    const self: *Bar = @ptrCast(@alignCast(context orelse return false));
+    const mesh: *@import("../effects/ribbon.zig").Mesh = @ptrCast(@alignCast(raw orelse return false));
+    const look = self.workspace_smoke orelse return false;
+    const menu = &self.workspace_menu;
+    if (self.activeMenu() != .workspace_menu or self.capturing or self.picker.retiring) return false;
+    const palette = ui.theme.shellPalette();
+    const fill = palette.popup_bg orelse palette.window_bg;
+    const smoke = @import("../effects/laser.zig").coreColor(palette.accent[0..3].*);
+    const w: f32 = @floatFromInt(menu.box.width);
+    const h: f32 = @floatFromInt(menu.box.height);
+    const g = material.geometry(.{ .x = 0, .y = 0, .w = w, .h = h }, palette.popup_radius * menu.factor, look, fill[0..3].*, smoke, 0, 1) orelse return false;
+    mesh.* = g.mesh;
+    // Geometry.enclose adds a one-pixel fringe. Map back to the body before
+    // applying the head's actual (independently rounded) physical extent.
+    for (mesh.vertices[0..mesh.count]) |*v| {
+        v[0] = std.math.clamp((v[0] * @as(f32, @floatFromInt(g.width)) + @as(f32, @floatFromInt(g.x))) / w, 0, 1);
+        v[1] = std.math.clamp((v[1] * @as(f32, @floatFromInt(g.height)) + @as(f32, @floatFromInt(g.y))) / h, 0, 1);
+    }
+    const old = menu.material_tint;
+    defer menu.material_tint = old;
+    menu.material_tint = 0;
+    return menu.paint(pixels);
 }
 
 fn syncMaterial(self: *Bar, available: bool) void {
@@ -858,4 +900,15 @@ test "native taskbar raster popup material reload, exclusion and unchanged frame
     bar.syncPopup(true);
     try t.expect(bar.popup_backdrop.sigma == 0 and bar.menuPaint(pixels.ptr));
     try t.expectEqual(original, pixels[margin]);
+    bar.syncSmoke(true);
+    var mesh: @import("../effects/ribbon.zig").Mesh = .{};
+    try t.expect(paintSmoke(&bar, pixels.ptr, &mesh));
+    try t.expect(mesh.count >= 4 and mesh.edge == 5 and mesh.fade[1] == 0);
+    try t.expect(pixels[margin] == 0 and bar.workspace_menu.material_tint == null);
+    bar.dirty = false;
+    bar.syncSmoke(true);
+    try t.expect(!bar.dirty);
+    bar.capturing = true;
+    bar.syncSmoke(true);
+    try t.expect(bar.dirty and !paintSmoke(&bar, pixels.ptr, &mesh));
 }

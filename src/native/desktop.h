@@ -29,6 +29,10 @@ struct panel_box {
   bool repaint_probe; /* input: provenance enabled */
   bool backdrops; /* input: the renderer can blur what is below the menu */
   struct native_backdrop menu_backdrop;
+  bool workspace_smoke; /* input: Vulkan SDR */
+  /* Borrowed only for this panel step, never callable by a client. */
+  void *smoke_context;
+  bool (*paint_smoke)(void *, uint32_t *, void *);
   bool panel_material; /* input: eligible GPU panel, outside protected UI */
   struct native_backdrop panel_backdrop;
   float desktop_gone; /* how far the windows are gone for a peek at the desktop */

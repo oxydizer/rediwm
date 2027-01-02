@@ -72,6 +72,13 @@ pub fn liveBox(head: *const c.struct_output_head, window: *c.struct_surface, all
         const node: *c.struct_wl_list = link;
         link = node.next;
         const view: *c.struct_scene_view = @fieldParentPtr("link", node);
+        // A reused plane cannot reproduce the shell's procedural layer.
+        if (server.*.workspace_smoke) |smoke| {
+            if (smoke.*.owner == view) {
+                reason.* = .occluded;
+                return null;
+            }
+        }
         // A blur also reads the pixels around its view.
         const reads = if (view.backdrop.sigma > 0) backdrop.region(view.box, view.backdrop) else view.box;
         if (view.item.content.opacity == 0 or window_model.intersection(windowBox(reads), visible) == null) continue;

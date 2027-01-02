@@ -67,6 +67,7 @@ const Shell = struct {
     prompt_dirty: bool = false,
     foreign_revision: u64 = 0,
     panel_visible: bool = false,
+    smoke: c.struct_workspace_smoke = .{},
     menu_retired: bool = false,
     menu_tip_visible: bool = false,
     panel_raster: ?Raster = null,
@@ -134,6 +135,8 @@ const Shell = struct {
         // Fullscreen already removes the panel from the scene in order().
         panel.panel_material = panel.backdrops and
             server.locker == null and server.guard_view == null and !server.capture_suspended;
+        panel.workspace_smoke = @hasDecl(c, "vulkan_start") and panel.panel_material and
+            server.heads[0].hdr_white == 0 and server.desktop_capture_pending == null;
         var panel_delay: c_int = 0;
         const primary = server.heads[0].box;
         const bar_dirty = host.panel_step.?(host.context, primary.width, primary.height, server.windows_revision, &panel, &panel_delay);
@@ -227,6 +230,27 @@ const Shell = struct {
                 if (paintPhysical(&self.start_overlay, menu, density, host.menu_overlay_paint.?, host.context)) true else |_| false
             else
                 false;
+            const previous_smoke = server.workspace_smoke != null;
+            const previous_tint = self.smoke.mesh.color;
+            const previous_core = self.smoke.mesh.core_color;
+            self.clearSmoke();
+            if (raster == null and panel.paint_smoke != null and menu.width == panel.menu_width and
+                menu.height == panel.menu_height and menu.width > 0 and menu.height > 0 and
+                menu.width <= 352 and menu.height <= 260)
+            {
+                if (c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, menu.width, menu.height, null, 0)) |image| {
+                    if (panel.paint_smoke.?(panel.smoke_context, c.pixman_image_get_data(image), &self.smoke.mesh)) {
+                        self.smoke.controls = image;
+                        self.smoke.owner = &self.menu;
+                        server.workspace_smoke = &self.smoke;
+                    } else _ = c.pixman_image_unref(image);
+                }
+            }
+            // The conventional pixels can compare equal across a material
+            // change. Invalidate that comparison for this menu only.
+            if (previous_smoke != (server.workspace_smoke != null) or
+                !std.meta.eql(previous_tint, self.smoke.mesh.color) or
+                !std.meta.eql(previous_core, self.smoke.mesh.core_color)) self.menu.compared_serial = 0;
             self.menu_raster = raster;
             self.menu_retired = false;
             if (self.menu_tip.buffer != null) try self.paintMenuTip(menu_head, within(menu_head.box, panel.tip_x, panel.tip_y, panel.tip_width, panel.tip_height));
@@ -269,6 +293,12 @@ const Shell = struct {
     }
 
     /// Slides and fades the menu's finished picture; its pixels are kept.
+    fn clearSmoke(self: *Shell) void {
+        self.server.workspace_smoke = null;
+        if (self.smoke.controls) |image| _ = c.pixman_image_unref(image);
+        self.smoke.controls = null;
+    }
+
     fn placeMenu(self: *Shell, panel: *const c.struct_panel_box, menu: Box) bool {
         const at: @TypeOf(self.menu_at) = .{
             .x = panel.menu_dx,
@@ -557,6 +587,7 @@ const Shell = struct {
         }
         self.hideRow();
         server.switcher_row = null;
+        self.clearSmoke();
         self.switcher_card.deck.deinit();
         self.switcher_previews.deinit();
         self.start_previews.deinit();

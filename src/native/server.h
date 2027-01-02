@@ -8,6 +8,7 @@
 #include "lock.h"
 #include "capture.h"
 #include "desktop.h"
+#include "../ribbon.h"
 #include "../scene_card_projection.h"
 enum row_stage {
     ROW_DRAWN, /* the frame has the last row; on every head */
@@ -77,6 +78,12 @@ struct dock_hooks {
   void (*output_gone)(struct output_head *);
 };
 
+struct workspace_smoke {
+  struct scene_view *owner;
+  pixman_image_t *controls;
+  struct rediwm_ribbon mesh;
+};
+
 struct server {
   struct wl_display *display;
   struct xwm *xwm;
@@ -130,6 +137,7 @@ struct server {
   /* Non-owning feedback handle until renderer teardown, even if rendering is disabled. */
   struct dma_formats *dma_feedback;
   struct desktop *desktop;
+  const struct workspace_smoke *workspace_smoke; /* borrowed from the shell */
   struct scene_view *guard_view;
   const struct tab_host *tab_host;
   struct scene_view *osd_view; // noninteractive, never a pointer target

@@ -159,12 +159,20 @@ fn pipelineFor(gpu: *Graphics, convert: bool, sector: bool, hdr: bool) Fault!c.V
     return pipeline.*;
 }
 
-// One procedural popup strip, last in the final pass. The shader still
-// declares tex, even for mode 5. Borrow a live SHM upload from this same
-// frame for its descriptor, never the color attachment or a retired slot.
+// A null owner is the original standalone tail-strip replay only.
+pub const Submission = struct {
+    mesh: *const c.struct_rediwm_ribbon,
+    box: Box,
+    owner: ?usize = null,
+    controls: Pixels = null,
+};
+
+// The mode-5 shader declares tex. Bind the owning controls' live upload.
 const Strip = struct {
     sets: [2]c.VkDescriptorSet,
     count: u32,
+    owner: ?usize,
+    clip: c.VkRect2D,
 
     const vertices_at: u64 = @sizeOf(@TypeOf(c.positions));
     const Params = c.struct_ribbon_uniforms;
@@ -182,7 +190,7 @@ const Strip = struct {
     }
 
     fn prepare(gpu: *Graphics, frame: *const Frame, input: anytype) Fault!Strip {
-        const slot = &gpu.draws[0];
+        const slot = &gpu.draws[input.owner orelse 0];
         if (slot.pipeline == null or slot.source == null or slot.texture.view == null) return error.Vulkan;
         if (gpu.popup_strip == null) try gpu.buildPipeline(gpu.pass, c.SHADER_RIBBON, 0, true, &gpu.popup_strip);
         const m = input.mesh;
@@ -206,14 +214,20 @@ const Strip = struct {
         }
         // SDR has no encode block. Its aligned slot follows the vertices.
         store(gpu, frame.encode_at, &params);
-        var result: Strip = .{ .count = m.count, .sets = undefined };
+        const clip = @import("native_damage_rect.zig").local(frame.damage, box);
+        var result: Strip = .{
+            .count = m.count, .sets = undefined, .owner = input.owner,
+            .clip = .{
+                .offset = .{ .x = frame.damage.x - frame.box.x + clip.x, .y = frame.damage.y - frame.box.y + clip.y },
+                .extent = .{ .width = side(clip.width), .height = side(clip.height) },
+            },
+        };
         try bindSets(gpu, &result.sets, slot.texture.view, gpu.sampler, frame.encode_at, @sizeOf(Params));
         return result;
     }
 
     fn record(self: *const Strip, gpu: *Graphics) void {
-        // Inherit the output viewport and damage scissor. Last draw, so
-        // no following quad can observe the changed stride or binding.
+        // The viewport stays head-local.
         const offset = vertices_at;
         c.vkCmdBindPipeline(gpu.commands, c.VK_PIPELINE_BIND_POINT_GRAPHICS, gpu.popup_strip);
         c.vkCmdBindVertexBuffers(gpu.commands, 0, 1, &gpu.staging, &offset);
@@ -237,10 +251,17 @@ const Frame = struct {
     offset: u64 = 0,
     // Uniform blocks before the uploads: the draws', then three for each blur.
     blocks: usize = 0,
+    smoke: ?Submission = null,
 
-    fn bindDraw(self: *Frame, gpu: *Graphics, slot: *Slot, item: *const c.struct_scene_draw, uniforms: u64) Fault!void {
+    fn imageFor(self: *const Frame, item: *const c.struct_scene_draw, index: usize) Pixels {
+        if (self.smoke) |input| {
+            if (input.owner == index) return input.controls;
+        }
+        return item.view.*.buffer.*.image;
+    }
+
+    fn bindDraw(self: *Frame, gpu: *Graphics, slot: *Slot, item: *const c.struct_scene_draw, uniforms: u64, pixels: Pixels) Fault!void {
         const view: *const c.struct_scene_view = item.view;
-        const pixels = view.buffer.*.image;
         const imported = attachment(pixels);
         if (imported) |texture| {
             if (slot.source != null) slot.drop(gpu.device);
@@ -299,7 +320,7 @@ const Frame = struct {
                 local.target.x -= self.box.x;
                 local.target.y -= self.box.y;
                 local.frame_clip = frame_clip.translate(item.frame_clip, self.box.x, self.box.y);
-                try self.bindDraw(gpu, slot, &local, self.uniforms_at + i * self.stride);
+                try self.bindDraw(gpu, slot, &local, self.uniforms_at + i * self.stride, self.imageFor(item, i));
             } else {
                 // An insertion can move an unrelated snapshot into this slot.
                 if (slot.source != null and slot.source != item.view.*.buffer.*.image) slot.drop(gpu.device);
@@ -309,13 +330,13 @@ const Frame = struct {
     }
 
     // Draws the views, and in between takes each blur from what is below it.
-    fn drawScene(self: *Frame, gpu: *Graphics, server: *const c.struct_server, items: []const c.struct_scene_draw, render: *c.VkRenderPassBeginInfo, scene: c.VkImage, strip: anytype) Fault!void {
+    fn drawScene(self: *Frame, gpu: *Graphics, server: *const c.struct_server, items: []const c.struct_scene_draw, render: *c.VkRenderPassBeginInfo, scene: c.VkImage, strip: ?Strip) Fault!void {
         var from: usize = 0;
         var sets: ?[2]c.VkDescriptorSet = null;
         for (items, 0..) |*item, i| {
             if (item.backdrop.sigma <= 0 or gpu.blur_failed or !c.draw_intersects(item, self.damage)) continue;
             const plan_ = backdrop.Plan.init(server, item, self.box, self.box) orelse continue;
-            self.drawViews(gpu, render, from, i, if (sets) |*bound| bound else null, null);
+            self.drawViews(gpu, render, from, i, if (sets) |*bound| bound else null, if (strip != null and strip.?.owner != null) strip else null);
             sets = try self.takeBlur(gpu, item, plan_, scene);
             render.renderPass = gpu.blurs[@intFromBool(self.hdr)].resumed;
             from = i;
@@ -430,7 +451,7 @@ const Frame = struct {
     }
 
     // `blurred` is drawn first, below the view that shows it.
-    fn drawViews(self: *const Frame, gpu: *Graphics, render: *const c.VkRenderPassBeginInfo, from: usize, to: usize, blurred: ?*const [2]c.VkDescriptorSet, strip: anytype) void {
+    fn drawViews(self: *const Frame, gpu: *Graphics, render: *const c.VkRenderPassBeginInfo, from: usize, to: usize, blurred: ?*const [2]c.VkDescriptorSet, strip: ?Strip) void {
         const commands = gpu.commands;
         c.vkCmdBeginRenderPass(commands, render, c.VK_SUBPASS_CONTENTS_INLINE);
         const viewport: c.VkViewport = .{ .width = @floatFromInt(self.box.width), .height = @floatFromInt(self.box.height), .maxDepth = 1 };
@@ -444,15 +465,26 @@ const Frame = struct {
             c.vkCmdBindPipeline(commands, c.VK_PIPELINE_BIND_POINT_GRAPHICS, bound);
             drawQuad(gpu, sets);
         }
-        for (gpu.draws[from..to]) |*slot| {
+        for (gpu.draws[from..to], from..) |*slot, i| {
             if (slot.pipeline == null) continue;
+            if (strip) |effect| {
+                if (effect.owner == i) {
+                    c.vkCmdSetScissor(commands, 0, 1, &effect.clip);
+                    effect.record(gpu);
+                    c.vkCmdSetScissor(commands, 0, 1, &render.renderArea);
+                    c.vkCmdBindVertexBuffers(commands, 0, 1, &gpu.staging, &start);
+                    bound = null;
+                }
+            }
             if (bound != slot.pipeline) {
                 bound = slot.pipeline;
                 c.vkCmdBindPipeline(commands, c.VK_PIPELINE_BIND_POINT_GRAPHICS, bound);
             }
             drawQuad(gpu, &slot.sets);
         }
-        if (comptime @TypeOf(strip) != @TypeOf(null)) strip.record(gpu);
+        if (strip) |effect| {
+            if (effect.owner == null) effect.record(gpu);
+        }
         c.vkCmdEndRenderPass(commands);
     }
 
@@ -530,7 +562,8 @@ fn drawItems(server: *c.struct_server) []const c.struct_scene_draw {
 }
 
 // Lay out the staging buffer for this frame and reserve it.
-fn plan(gpu: *Graphics, server: *c.struct_server, items: []const c.struct_scene_draw, output: ?*const Imported, box: Box, strip_bytes: u64) Fault!Frame {
+fn plan(gpu: *Graphics, server: *c.struct_server, items: []const c.struct_scene_draw, output: ?*const Imported, box: Box, smoke: ?Submission) Fault!Frame {
+    const strip_bytes = if (smoke) |input| @as(u64, input.mesh.count) * @sizeOf([4]f32) else 0;
     const alignment = gpu.limits.minUniformBufferOffsetAlignment;
     const start = std.mem.alignForward(u64, @sizeOf(@TypeOf(c.positions)) + strip_bytes, alignment);
     const hdr = gpu.hdr_white > 0;
@@ -538,6 +571,7 @@ fn plan(gpu: *Graphics, server: *c.struct_server, items: []const c.struct_scene_
         .box = box,
         .damage = if (output != null) box else backdrop.expand(server, server.damage, null),
         .hdr = hdr,
+        .smoke = smoke,
         .encode_at = start,
         .uniforms_at = start + if (hdr) std.mem.alignForward(u64, @sizeOf(Encode), alignment) else if (strip_bytes != 0) std.mem.alignForward(u64, @sizeOf(Strip.Params), alignment) else 0,
         .stride = std.mem.alignForward(u64, @sizeOf(Shaped), alignment),
@@ -552,7 +586,7 @@ fn plan(gpu: *Graphics, server: *c.struct_server, items: []const c.struct_scene_
         // One device allocation per texture plus the target and staging buffer.
         if (i + 2 >= gpu.limits.maxMemoryAllocationCount) return error.Vulkan;
         if (!drawable(gpu, item, frame.damage)) continue;
-        const image = item.view.*.buffer.*.image;
+        const image = frame.imageFor(item, i);
         if (attachment(image) != null or (i < gpu.used and gpu.draws[i].source == image)) continue;
         bytes += @as(u64, side(c.pixman_image_get_width(image))) * side(c.pixman_image_get_height(image)) * 4;
     }
@@ -588,12 +622,33 @@ pub fn compose(gpu: *Graphics, server: *c.struct_server, output: ?*Imported, hea
     return composeWithStrip(gpu, server, output, head, null);
 }
 
-// The normal instantiation has no strip. Only the fake scene supplies a
-// normalized mesh; until a linear replay exists, refuse HDR entirely.
-pub fn composeWithStrip(gpu: *Graphics, server: *c.struct_server, output: ?*Imported, head: c_uint, input: anytype) Fault!void {
-    const enabled = @TypeOf(input) != @TypeOf(null);
-    if (comptime enabled) {
-        if (gpu.hdr_white != 0 or output != null) return error.Vulkan;
+// Only the actual, fully contained primary panel may supply the extra
+// image. The ordinary view always retains its conventional background.
+fn workspaceStrip(gpu: *Graphics, server: *c.struct_server, items: []const c.struct_scene_draw, head: c_uint, damage: Box) ?Submission {
+    const layer = server.workspace_smoke orelse return null;
+    if (gpu.disabled or gpu.blur_failed or gpu.hdr_white != 0 or head != 0 or server.head_count == 0 or
+        server.heads[0].hdr_white != 0 or server.locker != null or server.guard_view != null or
+        server.capture_suspended or server.desktop_capture_pending != null or server.captures.next != &server.captures) return null;
+    const controls = layer.*.controls orelse return null;
+    for (items, 0..) |*item, i| {
+        if (item.view != layer.*.owner or item.head != head) continue;
+        const view: *const c.struct_scene_view = item.view;
+        if (view.surface != null or view.passive or view.mask != null or view.item.content.opacity != 1 or
+            frame_clip.active(item.frame_clip) or view.buffer == null or view.buffer.*.image == null or
+            item.source.x != 0 or item.source.y != 0 or item.source.dest_width != view.box.width or
+            item.source.dest_height != view.box.height or c.pixman_image_get_width(controls) != view.box.width or
+            c.pixman_image_get_height(controls) != view.box.height or !drawable(gpu, item, damage)) return null;
+        const input: Submission = .{ .mesh = &layer.*.mesh, .box = item.target, .owner = i, .controls = controls };
+        Strip.validate(input) catch return null;
+        if (gpu.popup_strip == null) gpu.buildPipeline(gpu.pass, c.SHADER_RIBBON, 0, true, &gpu.popup_strip) catch return null;
+        return input;
+    }
+    return null;
+}
+
+pub fn composeWithStrip(gpu: *Graphics, server: *c.struct_server, output: ?*Imported, head: c_uint, replay: ?Submission) Fault!void {
+    if (replay) |input| {
+        if (gpu.hdr_white != 0 or output != null or input.owner != null) return error.Vulkan;
         try Strip.validate(input);
     }
     try gpu.wait();
@@ -601,12 +656,12 @@ pub fn composeWithStrip(gpu: *Graphics, server: *c.struct_server, output: ?*Impo
     if (output == null) try memory.resizeTarget(gpu, false, side(box.width), side(box.height));
     const items = drawItems(server);
     if (gpu.hdr_white > 0) try memory.resizeTarget(gpu, true, side(box.width), side(box.height));
-    if (comptime enabled) {
+    if (replay != null) {
         if (items.len != 1 or !drawable(gpu, &items[0], server.damage) or
             attachment(items[0].view.*.buffer.*.image) != null) return error.Vulkan;
     }
-    const strip_bytes = if (comptime enabled) @as(u64, input.mesh.count) * @sizeOf([4]f32) else 0;
-    var frame = try plan(gpu, server, items, output, box, strip_bytes);
+    const smoke = if (replay != null) replay else workspaceStrip(gpu, server, items, head, if (output != null) box else server.damage);
+    var frame = try plan(gpu, server, items, output, box, smoke);
     // The first blur in HDR needs another image to blend in.
     if (gpu.hdr_white > 0 and gpu.fp16.width == 0) try memory.resizeTarget(gpu, true, side(box.width), side(box.height));
     store(gpu, 0, &c.positions);
@@ -629,7 +684,7 @@ pub fn composeWithStrip(gpu: *Graphics, server: *c.struct_server, output: ?*Impo
         .clearValueCount = 1,
         .pClearValues = &clear,
     };
-    const strip = if (comptime enabled) try Strip.prepare(gpu, &frame, input) else null;
+    const strip = if (smoke) |input| try Strip.prepare(gpu, &frame, input) else null;
     try frame.drawScene(gpu, server, items, &render, if (frame.hdr) gpu.fp16.handle else if (output) |target| target.picture.handle else gpu.target.handle, strip);
     if (frame.hdr) try frame.encodeHdr(gpu, &render, output.?);
     for (gpu.reads[0..gpu.read_count]) |image| dma.transfer(gpu, image, false, c.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, c.VK_ACCESS_SHADER_READ_BIT);
