@@ -418,10 +418,13 @@ def check_state(clint):
 
 def check_native_rendering_status(clint, ui):
     """Clint's launcher owns renderer selection; the actual renderer is read-only."""
+    state = clint.state()
+    assert state["renderer_launcher_controlled"] is True, state
+    assert state.get("diagnostics") is None, "ordinary state must not request diagnostics"
     before = clint.config.read_bytes()
     if ui.find("renderer_gles2", "radio") is None:
         ui.click("display_advanced")
-    wait(lambda: ui.find("renderer_gles2", "radio") and ui.settled(), "rendering controls")
+    wait(lambda: (ui.find("renderer_gles2", "radio") or {}).get("is_disabled") and ui.settled(), "launcher-controlled rendering controls")
     choices = {name: ui.widget("renderer_" + name, "radio") for name in ("auto", "vulkan", "gles2")}
     assert all(row["is_disabled"] for row in choices.values()), choices
     assert choices["gles2"]["selected"] and not choices["vulkan"]["selected"] and not choices["auto"]["selected"], choices
