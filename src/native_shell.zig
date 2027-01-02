@@ -199,6 +199,11 @@ const Shell = struct {
                 } else c.rediwm_node_set_position(nodeOf(&self.tooltip), tip_area.x, tip_area.y);
             } else self.tooltip_visible = false;
         }
+        // Preserve the ordinary shell's timer-before-paint ordering. Only a
+        // pending smoke layer needs to await the updated mesh and phase.
+        const defer_smoke_timer = self.smoke.controls != null or panel.paint_smoke != null;
+        if (!defer_smoke_timer and c.wl_event_source_timer_update(self.timer, delay) < 0) return error.Failed;
+
         const bar = within(primary, panel.x, panel.y, panel.width, panel.height);
         const primary_head = &server.heads[0];
         const panel_raster: ?Raster = if (host.panel_paint_physical != null and
@@ -276,7 +281,7 @@ const Shell = struct {
         }
         const strip_due = if (comptime installed) @import("native_auto_layout.zig").motionDue(server) else false;
         const smoke_dirty = if (comptime installed) self.stepSmoke(&panel, &delay) else false;
-        if (c.wl_event_source_timer_update(self.timer, delay) < 0) return error.Failed;
+        if (defer_smoke_timer and c.wl_event_source_timer_update(self.timer, delay) < 0) return error.Failed;
         const changed = smoke_dirty or slide_dirty or peek_dirty or dirty or panel_dirty or menu_dirty or chip_dirty or controls.changed or moved or osd_dirty or tooltip_dirty or strip_due;
         if (panel_dirty or menu_dirty) @import("native_state_note.zig").windows(server);
         try self.paceAnimation(delay, changed);
