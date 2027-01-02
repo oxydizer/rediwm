@@ -208,6 +208,9 @@ fn state(context: *anyopaque, a: A) !settings.State {
     const input = if (self.preferences) |*prefs| prefs.input else defaults;
     var result: settings.State = .{
         .renderer = if (@import("native_options").vulkan) .vulkan else .gles2,
+        // The running Vulkan sibling is positive availability evidence. GLES
+        // cannot establish the sibling's hardware support without launching it.
+        .vulkan_available = @import("native_options").vulkan,
         .diagnostics = .{ .backend = "native", .renderer = @import("native_options").renderer_name },
         // The build decides here, not the saved setting.
         .renderer_forced = true,
