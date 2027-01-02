@@ -796,7 +796,9 @@ test "native taskbar raster follows the linked GPU backdrop capability" {
         var bar: Bar = .{ .box = .{ .width = 800, .height = 48 } };
         bar.configureMaterial(.{ .taskbar_material_enabled = true, .taskbar_material = .frosted, .taskbar_material_intensity = 0.5 });
         bar.syncMaterial(backdrop.backdrop_supported(&server));
-        const logical = bar.panelBackdrop();
+        const panel = bar.panelBackdrop();
+        // The shell and scene bindings are separate C translations.
+        const logical: backdrop.Backdrop = .{ .sigma = panel.sigma, .saturation = panel.saturation, .radius = panel.radius };
         try std.testing.expectEqual(@as(f32, 20), backdrop.physical(&server, logical, head).sigma);
         graphics.blur_failed = true;
         try std.testing.expectEqual(@as(f32, 0), backdrop.physical(&server, logical, head).sigma);
