@@ -181,7 +181,7 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
         .use_lld = use_llvm,
     });
     rediterm.root_module.addImport("wayland", wayland);
-    inline for (.{ "wayland-client", "xkbcommon" }) |lib| rediterm.root_module.linkSystemLibrary(lib, .{});
+    inline for (.{ "wayland-client", "xkbcommon", "glib-2.0" }) |lib| rediterm.root_module.linkSystemLibrary(lib, .{});
     addFilesTerminal(b, rediterm.root_module, false);
     const install_rediterm = b.addInstallArtifact(rediterm, .{});
     const rediterm_entry = b.addInstallFileWithDir(localizedData(b, i18n_tool, ctx.layout.prefix, "data/rediwm-terminal.desktop"), .prefix, "share/applications/rediwm-terminal.desktop");
