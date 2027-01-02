@@ -1012,6 +1012,7 @@ test "polar preview records full rotated crop, border and isolated filtering in 
     }
 }
 
+extern fn replay_move_strip(server: *Server, id: u64, mesh: *const c.struct_rediwm_ribbon, box: Box) bool;
 extern fn replay_popup_strip(server: *Server, mesh: *const c.struct_rediwm_ribbon, box: Box) bool;
 var strip_probe: ?struct {
     vertex_offset: u64 = 0,
@@ -1184,6 +1185,44 @@ test "procedural popup strip inherits damage, uploads once per frame and leaves 
             server.heads[0].hdr_white = 0;
             try expect(c.vulkan_frame(&server));
             try expect(probe.draws == 2 and !server.smoke_submitted);
+
+            // Background, below-parent child, moving root, blurred occluder,
+            // later leaf. Resolve anew, including after the client is culled.
+            var moving: c.struct_surface = .{ .map_id = 71, .visual = view };
+            moving.root = &moving;
+            moving.visual.surface = &moving;
+            var child: c.struct_surface = .{ .root = &moving, .visual = view };
+            child.visual.surface = &child;
+            var group = [_]c.struct_scene_draw{ draw, draw, draw, stack[1], draw };
+            group[1].view = &child.visual;
+            group[2].view = &moving.visual;
+            group[3].backdrop = .{ .sigma = 1, .saturation = 1 };
+            server.draws = .{ .data = &group, .size = @sizeOf(@TypeOf(group)), .alloc = @sizeOf(@TypeOf(group)) };
+            server.damage = full_frame(&server);
+            probe.* = .{ .check_owner = true };
+            try expect(replay_move_strip(&server, 71, &ring, box));
+            try expect(probe.draws == 1 and probe.before == 1 and probe.quad_count == 8);
+            try expect(probe.strip_view != 0 and probe.strip_view != probe.controls_view);
+            try expect(!server.smoke_submitted and probe.vertex_offset == 0);
+            const dummy = probe.strip_view;
+            group[3].backdrop = .{};
+            group[1].target.x = 6;
+            group[2].target.x = 6;
+            server.damage = .{ .x = 2, .y = 4, .width = 2, .height = 3 };
+            probe.* = .{ .check_owner = true };
+            try expect(replay_move_strip(&server, 71, &ring, box));
+            try expect(probe.draws == 1 and probe.before == 1 and probe.quad_count == 3);
+            try expect(probe.strip_view == dummy and probe.clip.extent.width == 2);
+            moving.map_id = 72;
+            try expect(!replay_move_strip(&server, 71, &ring, box));
+            server.workspace_smoke = &layer;
+            try expect(!replay_move_strip(&server, 72, &ring, box));
+            server.workspace_smoke = null;
+            server.capture_suspended = true;
+            try expect(!replay_move_strip(&server, 72, &ring, box));
+            server.capture_suspended = false;
+            try expect(c.vulkan_frame(&server));
+            try expect(probe.draws == 1 and probe.vertex_offset == 0);
         }
         try expect(objects.count() == 0);
     }
