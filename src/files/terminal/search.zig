@@ -2,9 +2,8 @@
 //! one logical line: rows joined by wrapping, not by a newline. The alternate
 //! screen has no scrollback of its own, so only its visible rows are searched.
 //!
-//! A query with no ASCII uppercase is matched without regard to ASCII case.
-//! Any uppercase letter makes the query case-sensitive. Other letters compare
-//! as themselves.
+//! Uppercase or titlecase queries match exactly. Otherwise use Unicode
+//! case folding, keeping accents and mapping expansions back to their cells.
 const std = @import("std");
 const model = @import("model.zig");
 const tc = model.c;
@@ -68,13 +67,27 @@ fn bounds(session: *tc.FT) Bounds {
     return .{ .first = top - tc.ft_history(session), .last = top + rows };
 }
 
+// Unlike ui.fold (filename matching), terminal search preserves accents.
+extern fn g_unichar_isupper(u32) c_int;
+extern fn g_unichar_istitle(u32) c_int;
+extern fn g_utf8_casefold([*]const u8, isize) [*:0]u8;
+extern fn g_free(?*anyopaque) void;
+
 fn ignoreCase(query: []const u8) bool {
-    for (query) |byte| if (byte >= 'A' and byte <= 'Z') return false;
+    const view = std.unicode.Utf8View.init(query) catch return false;
+    var iter = view.iterator();
+    while (iter.nextCodepoint()) |char| {
+        if (g_unichar_isupper(char) != 0 or g_unichar_istitle(char) != 0) return false;
+    }
     return true;
 }
 
-fn fold(byte: u8, ascii_case: bool) u8 {
-    return if (ascii_case and byte >= 'A' and byte <= 'Z') byte + ('a' - 'A') else byte;
+fn appendText(allocator: std.mem.Allocator, dest: *std.ArrayList(u8), bytes: []const u8, ignore_case: bool) !void {
+    if (!ignore_case) return dest.appendSlice(allocator, bytes);
+    if (bytes.len == 1 and bytes[0] < 128) return dest.append(allocator, std.ascii.toLower(bytes[0]));
+    const folded = g_utf8_casefold(bytes.ptr, @intCast(bytes.len));
+    defer g_free(folded);
+    try dest.appendSlice(allocator, std.mem.span(folded));
 }
 
 fn same(first: Span, second: Span) bool {
@@ -95,19 +108,17 @@ fn logicalStart(session: *tc.FT, line: i64) i64 {
 
 fn prepare(allocator: std.mem.Allocator, scratch: *Scratch, query: []const u8) !bool {
     if (query.len == 0) return false;
-    const ascii_case = ignoreCase(query);
     scratch.needle.clearRetainingCapacity();
-    try scratch.needle.ensureTotalCapacity(allocator, query.len);
-    for (query) |byte| scratch.needle.appendAssumeCapacity(fold(byte, ascii_case));
-    scratch.built_ignore_case = ascii_case;
-    return true;
+    scratch.built_ignore_case = ignoreCase(query);
+    try appendText(allocator, &scratch.needle, query, scratch.built_ignore_case);
+    return scratch.needle.items.len != 0;
 }
 
 fn appendBytes(allocator: std.mem.Allocator, scratch: *Scratch, bytes: []const u8, line: i64, col: i32, width: i32) !void {
-    for (bytes) |byte| {
-        try scratch.text.append(allocator, fold(byte, scratch.built_ignore_case));
-        try scratch.map.append(allocator, .{ .line = line, .col = col, .width = width });
-    }
+    const before = scratch.text.items.len;
+    try appendText(allocator, &scratch.text, bytes, scratch.built_ignore_case);
+    const cells = try scratch.map.addManyAsSlice(allocator, scratch.text.items.len - before);
+    @memset(cells, .{ .line = line, .col = col, .width = width });
 }
 
 fn appendCell(allocator: std.mem.Allocator, scratch: *Scratch, line: i64, col: i32, cell: tc.FT_Cell) !void {
@@ -179,6 +190,8 @@ const Found = struct {
 };
 
 fn consider(found: *Found, span: Span, current: ?Span, viewport: i64) void {
+    // Both s characters of a folded ß select the same cell.
+    if (found.last) |last| if (same(last.span, span)) return;
     found.total += 1;
     const hit = Hit{ .span = span, .index = found.total };
     if (found.first == null) found.first = hit;
@@ -344,4 +357,24 @@ test "reveal offset keeps a visible line and clears the top margin" {
     try testing.expectEqual(@as(i32, 12), revealOffset(1, 10, 20, 100, 0, 3));
     try testing.expectEqual(@as(i32, 0), revealOffset(12, 10, 20, 0, 0, 3));
     try testing.expectEqual(@as(i32, 8), revealOffset(5, 10, 8, 40, 2, 3));
+}
+
+test "Unicode smart case preserves accents and maps folded expansions to cells" {
+    const session = tc.ft_new(3, 24) orelse return error.OutOfMemory;
+    defer tc.ft_free(session);
+    var scratch: Scratch = .{};
+    defer scratch.deinit(testing.allocator);
+    feed(session, "Été Straße Σς Яя\r\n");
+    const hit = (try place(testing.allocator, session, "strasse", null, 0, .keep, &scratch)).?;
+    try testing.expectEqual(@as(i32, 4), hit.span.start.col);
+    try testing.expectEqual(@as(i32, 10), hit.span.end.col);
+    var marks: [24]u2 = undefined;
+    try markRow(testing.allocator, session, "strasse", 0, hit.span, &scratch, &marks);
+    try testing.expect(std.mem.allEqual(u2, marks[4..10], 2));
+    try testing.expectEqual(@as(u2, 0), marks[10]);
+    for ([_][]const u8{ "été", "σσ", "яя" }) |query|
+        try testing.expect(try place(testing.allocator, session, query, null, 0, .keep, &scratch) != null);
+    for ([_][]const u8{ "ete", "ÉTÉ", "ЯЯ" }) |query|
+        try testing.expect(try place(testing.allocator, session, query, null, 0, .keep, &scratch) == null);
+    try testing.expectEqual(@as(u32, 2), (try place(testing.allocator, session, "s", null, 0, .keep, &scratch)).?.total);
 }
