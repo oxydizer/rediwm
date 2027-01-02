@@ -19,6 +19,7 @@ model: ?*Model = null,
 open: bool = false,
 box: Box = .{},
 factor: f32 = 1,
+material_tint: ?f32 = null,
 first: usize = 0,
 visible: usize = 0,
 generation: u64 = 0,
@@ -181,7 +182,9 @@ pub fn paint(self: *Popup, pixels: [*c]u32) bool {
     const tokens = ui.theme.shellPalette();
     renderer.palette = tokens;
     const logical_h = 2 * padding + @as(f32, @floatFromInt(self.visible)) * row_h;
-    renderer.fillRect(0, 0, width, logical_h, .{ .color = tokens.popup_bg orelse tokens.window_bg, .radius = tokens.calendar_radius, .border_width = 1, .border_color = tokens.border });
+    var background = tokens.popup_bg orelse tokens.window_bg;
+    if (self.material_tint) |alpha| background[3] = alpha;
+    renderer.fillRect(0, 0, width, logical_h, .{ .color = background, .radius = tokens.calendar_radius, .border_width = 1, .border_color = tokens.border });
     const end = @min(model.list.len, self.first + self.visible);
     for (model.list[self.first..end], self.first..) |source, index| {
         const y = self.localY(index);

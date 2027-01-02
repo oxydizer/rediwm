@@ -830,7 +830,8 @@ export fn desktop_animation_presented(server: *Server, head: c_uint) void {
     if (head != 0) return;
     // A blur allocation can fail while drawing, after panel_step. Queue one
     // coalesced repaint to restore the theme fill even on an idle desktop.
-    if (shell.panel.backdrop.sigma > 0 and !@import("native_backdrop.zig").backdrop_supported(server))
+    if ((shell.panel.backdrop.sigma > 0 or shell.menu.backdrop.sigma > 0) and
+        !@import("native_backdrop.zig").backdrop_supported(server))
         desktop_changed(server);
     shell.frames_shown = true;
     if (!shell.frame_awaited or server.failed != 0) return;

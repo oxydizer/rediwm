@@ -107,6 +107,8 @@ strings: std.heap.ArenaAllocator = .init(a),
 revision: ?u64 = null,
 dirty: bool = true,
 configured_material: ?material.Look = null,
+configured_popup: ?material.Look = null,
+popup_backdrop: native.struct_native_backdrop = .{},
 active_material: ?material.Look = null,
 hover: u64 = 0,
 pressed: u64 = 0,
@@ -624,6 +626,7 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
         self.dirty = true;
     }
     if (self.dirty) self.arrange();
+    self.syncPopup(result.panel_material);
     result.* = .{ .x = self.box.x, .y = self.box.y, .width = self.box.width, .height = self.box.height, .work_x = self.work.x, .work_y = self.work.y, .work_width = self.work.width, .work_height = self.work.height, .desktop_gone = gone };
     const tip = if (self.activeMenu() == .start) self.start.tip else Box{};
     const frame = self.slide.step(self.activeMenu(), self.menuBox(), tip, self.menuBox().width > 0, self.position, ui.anim.nowMs(), delay);
@@ -641,7 +644,7 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
     result.menu_width = menu.width;
     result.menu_height = menu.height;
     result.menu_physical_raster = self.menuPhysicalRaster();
-    if (self.activeMenu() == .window_menu) result.menu_backdrop = self.window_menu.backdrop();
+    result.menu_backdrop = if (self.activeMenu() == .window_menu) self.window_menu.backdrop() else self.popup_backdrop;
     result.panel_backdrop = self.panelBackdrop();
     result.repaint_detail = detail;
     return self.dirty;
@@ -649,6 +652,39 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
 
 fn configureMaterial(self: *Bar, prefs: config.loader.CompositorConfig) void {
     self.configured_material = material.resolveTaskbar(prefs, true);
+    // Disabling motion alone would still select a static smoke mesh.
+    self.configured_popup = if (prefs.popup_material == .smoke) null else material.resolve(prefs, true, false);
+}
+
+// Only single rounded bodies. Tails, retained slides, the fixed window menu,
+// picker and notification previews have separate background ownership.
+fn syncPopup(self: *Bar, available: bool) void {
+    const menu = self.activeMenu();
+    const look = if (available and !self.capturing and !self.picker.retiring) self.configured_popup else null;
+    const tint = if (look) |style| style.tint else null;
+    var next: native.struct_native_backdrop = .{};
+    inline for (.{ Menu.workspace_menu, Menu.sources, Menu.notices }) |kind| {
+        const popup = &@field(self, @tagName(kind));
+        const selected = menu == kind and popup.box.width > 0 and popup.box.height > 0;
+        const wanted = if (selected) tint else null;
+        if (popup.material_tint != wanted) {
+            popup.material_tint = wanted;
+            self.dirty = true;
+        }
+        if (selected) {
+            if (look) |style| {
+                if (style.blur > 0) {
+                    const palette = ui.theme.shellPalette();
+                    const radius = if (kind == .sources) palette.calendar_radius else palette.popup_radius;
+                    next = .{ .sigma = style.blur, .saturation = material.blur_saturation, .radius = radius * popup.factor };
+                }
+            }
+        }
+    }
+    if (!std.meta.eql(next, self.popup_backdrop)) {
+        self.popup_backdrop = next;
+        self.dirty = true;
+    }
 }
 
 fn syncMaterial(self: *Bar, available: bool) void {
@@ -771,4 +807,53 @@ test "native taskbar raster follows the linked GPU backdrop capability" {
         graphics.disabled = true;
         try std.testing.expect(!backdrop.backdrop_supported(&server));
     }
+}
+
+test "native taskbar raster popup material reload, exclusion and unchanged frame" {
+    const t = std.testing;
+    var bar: Bar = .{};
+    bar.workspace_menu.show(.{ .enabled = true, .current = 1, .existing = 1 });
+    bar.workspace_menu.layout(.{ .width = 600, .height = 450 }, .{ .x = 32, .y = 450, .width = 28, .height = 32 }, .{ .enabled = true, .current = 1, .existing = 1 });
+    const box = bar.workspace_menu.box;
+    const pixels = try t.allocator.alloc(u32, @intCast(box.width * box.height));
+    defer t.allocator.free(pixels);
+    const margin = pixels.len / 2 + 4;
+    var prefs: config.loader.CompositorConfig = .{ .popup_material_enabled = true, .popup_material = .frosted, .popup_material_intensity = 0.5 };
+    bar.configureMaterial(prefs);
+    bar.syncPopup(false);
+    try t.expect(bar.menuPaint(pixels.ptr));
+    const original = pixels[margin];
+    try t.expect(bar.popup_backdrop.sigma == 0 and bar.workspace_menu.material_tint == null);
+    bar.dirty = false;
+    bar.syncPopup(true);
+    const style = material.resolve(prefs, true, false).?;
+    try t.expect(bar.dirty and bar.popup_backdrop.sigma == style.blur);
+    try t.expectEqual(ui.theme.shellPalette().popup_radius * bar.workspace_menu.factor, bar.popup_backdrop.radius);
+    try t.expect(bar.menuPaint(pixels.ptr));
+    const alpha: f32 = @floatFromInt(pixels[margin] >> 24);
+    try t.expect(@abs(alpha - 255 * style.tint) <= 1);
+    bar.dirty = false;
+    bar.syncPopup(true);
+    try t.expect(!bar.dirty);
+    bar.syncPopup(false);
+    try t.expect(bar.dirty and bar.popup_backdrop.sigma == 0 and bar.menuPaint(pixels.ptr));
+    try t.expectEqual(original, pixels[margin]);
+    prefs.popup_material = .clear;
+    bar.configureMaterial(prefs);
+    bar.syncPopup(true);
+    try t.expect(bar.popup_backdrop.sigma == 0 and bar.menuPaint(pixels.ptr));
+    try t.expectEqual(@as(u32, 0), pixels[margin]);
+    bar.capturing = true;
+    bar.syncPopup(true);
+    try t.expect(bar.workspace_menu.material_tint == null);
+    bar.capturing = false;
+    bar.window_menu.open = true;
+    bar.syncPopup(true);
+    try t.expect(bar.workspace_menu.material_tint == null);
+    bar.window_menu.open = false;
+    prefs.popup_material = .smoke;
+    bar.configureMaterial(prefs);
+    bar.syncPopup(true);
+    try t.expect(bar.popup_backdrop.sigma == 0 and bar.menuPaint(pixels.ptr));
+    try t.expectEqual(original, pixels[margin]);
 }
