@@ -102,6 +102,10 @@ pub fn buildTaskbarSection(out: *Section, tokens: theme.Theme, pal: theme.Theme)
         .{ .name = "taskbar_icons_only", .kind = .{ .toggle = .{ .on = compositor.taskbar_icons_only, .owner = out, .on_change = &appearance_chrome.onTaskbarIconsChanged } } },
     };
     const icons_row: Widget = .{ .kind = .container, .direction = .row, .justify = .space_between, .@"align" = .center, .children = &out.taskbar_icons_children };
+    out.taskbar_layout_tint_children = .{
+        labelWidget(i18n.tr("Tint taskbar by input source")),
+        .{ .name = "taskbar_layout_tint", .kind = .{ .toggle = .{ .on = compositor.taskbar_layout_tint, .owner = out, .on_change = &appearance_chrome.onTaskbarLayoutTintChanged } } },
+    };
     out.taskbar_auto_hide_children = .{
         labelWidget(i18n.tr("Auto-hide taskbar")),
         .{ .name = "taskbar_auto_hide", .kind = .{ .toggle = .{ .on = out.cc.server.config.compositor.taskbar_auto_hide, .owner = out, .on_change = &appearance_chrome.onTaskbarAutoHideChanged } } },
@@ -195,6 +199,7 @@ pub fn buildTaskbarSection(out: *Section, tokens: theme.Theme, pal: theme.Theme)
         panel.sectionTitle(i18n.tr("Taskbar")),
         position_row,
         auto_hide_row,
+        panel.settingRow(&out.taskbar_layout_tint_children),
         panel.settingRow(&out.desktop_mode_cube_children),
         alignment_row,
         taskbar_row,

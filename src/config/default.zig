@@ -198,6 +198,7 @@ pub const source =
     \\taskbar_position = "bottom" # top, bottom, left or right
     \\# taskbar_icons_only = false # hide titles from window buttons
     \\taskbar_auto_hide = false # show the taskbar only when the pointer reaches its edge; false reserves its space
+    \\taskbar_layout_tint = false # tint the taskbar when a secondary input source is active
     \\desktop_mode_cube = true # rotate the desktop when switching modes from the taskbar
     \\taskbar_alignment = "center" # left, center or right; visible below 100% length
     \\taskbar_items = ["left:start", "left:windows", "right:capture", "right:tray", "~right:transfers", "right:battery", "~right:wifi", "~right:wired", "-right:desktop_mode", "~right:input_source", "right:volume", "right:clock", "-right:power"]

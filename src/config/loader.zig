@@ -233,6 +233,7 @@ pub const CompositorConfig = struct {
     taskbar_position: types.TaskbarPosition = .bottom,
     taskbar_icons_only: bool = false,
     taskbar_auto_hide: bool = false,
+    taskbar_layout_tint: bool = false,
     desktop_mode_cube: bool = true,
     taskbar_alignment: types.TaskbarAlignment = .center,
     focus_follows_mouse: bool = false,

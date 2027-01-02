@@ -437,9 +437,9 @@ pub fn applyNetworkPresence(bar: *Taskbar, network: taskbar_items.Presence) void
     bar.wlr_output.scheduleFrame();
 }
 
-/// The active input source or the number of sources changed. Only the
-/// indicator repaints unless it appears or goes, which moves its neighbors.
+/// A layout tint follows the input source even when its indicator is hidden.
 pub fn applyInputSource(bar: *Taskbar, presence_changed: bool) void {
+    if (bar.server.config.compositor.taskbar_layout_tint) bar.background_dirty = true;
     const switchable = if (bar.server.input_sources) |sources| sources.switchable() else false;
     if (presence_changed or switchable != bar.network_presence.input_sources) {
         var next = bar.network_presence;

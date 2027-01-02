@@ -74,6 +74,13 @@ be pasted under the header; keys it omits take the built-in defaults, not the
 main theme's. An empty section is the built-in colors; no section means the
 taskbar follows `[theme]`. Sizes, gaps and radii always come from `[theme]`.
 
+**Tint taskbar by input source** (Appearance → Taskbar) adds a subtle color
+cue on every monitor, even if the input indicator is hidden. The first source
+keeps the original taskbar. The second uses the shell accent. Further sources
+use different hues derived from that accent. The order follows the input
+source list. To enable this in the config, set `taskbar_layout_tint = true`
+under `[compositor]`. The default is off.
+
 **Bold clock text** and **Italic clock text** (Appearance → Taskbar) style both
 time and date, save into the taskbar theme (or the main theme when the taskbar
 follows it), and default to false.
