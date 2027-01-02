@@ -21,7 +21,7 @@ def check_new_windows(ipc, work, windows, chord, run, open_menu, original):
             client = open_menu()
             ipc.click_at(client["x"] + 55, client["y"] + 28)
         else:
-            chord(29, 49)  # Ctrl+N.
+            chord(29, 42, 49)  # Ctrl+Shift+N.
         new = wait_for(lambda: next((w["id"] for w in windows() if w["id"] != original), None),
                        f"New Window via {method} did not open")
         assert len(windows()) == 2

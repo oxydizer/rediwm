@@ -392,7 +392,7 @@ fn paintPanel(self: *App, cr: *c.cairo_t, panel: Panel, glide: *const menu_glide
 
 fn describe(self: *const App, item: Item) menu.Row {
     return switch (item) {
-        .new_window => .{ .label = tr("New Window"), .shortcut = "CTRL+N", .icon = .plus },
+        .new_window => .{ .label = tr("New Window"), .shortcut = "CTRL+SHIFT+N", .icon = .plus },
         .new_tab => .{ .label = tr("New tab"), .shortcut = "CTRL+SHIFT+T", .icon = .plus },
         .find => .{ .label = tr("Find"), .shortcut = "CTRL+SHIFT+F", .icon = .search },
         .options => .{ .label = tr("Options"), .icon = .settings, .submenu = true },

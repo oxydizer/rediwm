@@ -247,9 +247,11 @@ def check_primary_selection(ipc, tmp, work, launch, windows, title, env):
         app = launch("-e", sys.executable, "-c", SELECTION_PROBE, "selection-reopened.bin")
         first = ready()
         select_word(first, "one", False)
-        # Ctrl+N creates another window on the same connection, with a shell.
+        # Ctrl+Shift+N creates another window on the same connection, with a shell.
         ipc.key(CTRL, True)
+        ipc.key(SHIFT, True)
         ipc.key_down_up(49)
+        ipc.key(SHIFT, False)
         ipc.key(CTRL, False)
         second = wait_for(lambda: next((w["id"] for w in windows() if w["id"] != first), None),
                           "same-process window did not open")

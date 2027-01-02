@@ -319,7 +319,7 @@ def check_key_encoding(ipc, tmp, work, launch, windows, title, chord):
                             f"key probe received no input for batch {batch}")
         assert received == expected + b" ", (received, expected)
 
-    for key in (23, 50, 36, 26, 53, 14, KEY_V):  # I, M, J, [, /, Backspace, V
+    for key in (23, 50, 36, 26, 53, 14, KEY_V, 49):  # I, M, J, [, /, Backspace, V, N
         chord(CTRL, key)
     for key in (72, 80, 75, 77, 71, 79, 83):  # keypad 8, 2, 4, 6, 7, 1, .
         ipc.key_down_up(key)
@@ -332,7 +332,7 @@ def check_key_encoding(ipc, tmp, work, launch, windows, title, chord):
     chord(CTRL, PAGE_DOWN)
     chord(CTRL, SHIFT, PAGE_UP)
     ipc.key_down_up(SPACE)
-    expect_keys(0, b"\t\r\n\x1b\x1f\x1b\x7f\x16\x1b[A\x1b[B\x1b[D\x1b[C\x1b[H\x1b[F\x1b[3~8"
+    expect_keys(0, b"\t\r\n\x1b\x1f\x1b\x7f\x16\x0e\x1b[A\x1b[B\x1b[D\x1b[C\x1b[H\x1b[F\x1b[3~8"
                    b"\x1b1\x1b[5;5~\x1b[6;5~\x1b[5;6~")
 
     compile_client(tmp)

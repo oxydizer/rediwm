@@ -77,7 +77,7 @@ pub fn shortcutOf(self: *const App, sym: u32) ?Shortcut {
         c.XKB_KEY_0, c.XKB_KEY_KP_0 => return .zoom_reset,
         else => {},
     };
-    if (self.ctrl and !self.shift and !self.alt and (sym == c.XKB_KEY_n or sym == c.XKB_KEY_N)) return .new_window;
+    if (self.ctrl and self.shift and !self.alt and (sym == c.XKB_KEY_n or sym == c.XKB_KEY_N)) return .new_window;
     if (self.ctrl and self.shift and !self.alt and (sym == c.XKB_KEY_t or sym == c.XKB_KEY_T)) return .new_tab;
     if (self.ctrl and self.shift and !self.alt and (sym == c.XKB_KEY_w or sym == c.XKB_KEY_W)) return .close_tab;
     if (self.ctrl and self.shift and !self.alt and (sym == c.XKB_KEY_f or sym == c.XKB_KEY_F)) return .find;
