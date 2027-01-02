@@ -111,6 +111,8 @@ configured_popup: ?material.Look = null,
 configured_smoke: ?material.Look = null,
 smoke_speed: f32 = 0,
 workspace_smoke: ?material.Look = null,
+smoke_owner: Menu = .none,
+smoke_box: Box = .{},
 popup_backdrop: native.struct_native_backdrop = .{},
 active_material: ?material.Look = null,
 hover: u64 = 0,
@@ -702,9 +704,15 @@ fn syncPopup(self: *Bar, available: bool) void {
 }
 
 fn syncSmoke(self: *Bar, available: bool) void {
+    const menu = self.activeMenu();
     const wanted = if (available and !self.capturing and !self.picker.retiring and
-        self.activeMenu() == .workspace_menu) self.configured_smoke else null;
-    if (std.meta.eql(self.workspace_smoke, wanted)) return;
+        (menu == .workspace_menu or menu == .battery)) self.configured_smoke else null;
+    const owner = if (wanted != null) menu else Menu.none;
+    const box = if (wanted != null) self.menuBox() else Box{};
+    if (self.smoke_owner == owner and std.meta.eql(self.smoke_box, box) and
+        std.meta.eql(self.workspace_smoke, wanted)) return;
+    self.smoke_owner = owner;
+    self.smoke_box = box;
     self.workspace_smoke = wanted;
     self.dirty = true;
 }
@@ -715,14 +723,20 @@ fn paintSmoke(context: ?*anyopaque, pixels: [*c]u32, raw: ?*anyopaque) callconv(
     const self: *Bar = @ptrCast(@alignCast(context orelse return false));
     const mesh: *@import("../effects/ribbon.zig").Mesh = @ptrCast(@alignCast(raw orelse return false));
     const look = self.workspace_smoke orelse return false;
-    const menu = &self.workspace_menu;
-    if (self.activeMenu() != .workspace_menu or self.capturing or self.picker.retiring) return false;
+    const kind = self.activeMenu();
+    if (kind != self.smoke_owner or self.capturing or self.picker.retiring or
+        !std.meta.eql(self.menuBox(), self.smoke_box)) return false;
+    const factor = switch (kind) {
+        .workspace_menu => self.workspace_menu.factor,
+        .battery => self.battery.factor,
+        else => return false,
+    };
     const palette = ui.theme.shellPalette();
     const fill = palette.popup_bg orelse palette.window_bg;
     const smoke = @import("../effects/laser.zig").coreColor(palette.accent[0..3].*);
-    const w: f32 = @floatFromInt(menu.box.width);
-    const h: f32 = @floatFromInt(menu.box.height);
-    const g = material.geometry(.{ .x = 0, .y = 0, .w = w, .h = h }, palette.popup_radius * menu.factor, look, fill[0..3].*, smoke, 0, 1) orelse return false;
+    const w: f32 = @floatFromInt(self.smoke_box.width);
+    const h: f32 = @floatFromInt(self.smoke_box.height);
+    const g = material.geometry(.{ .x = 0, .y = 0, .w = w, .h = h }, palette.popup_radius * factor, look, fill[0..3].*, smoke, 0, 1) orelse return false;
     mesh.* = g.mesh;
     // Geometry.enclose adds a one-pixel fringe. Map back to the body before
     // applying the head's actual (independently rounded) physical extent.
@@ -730,6 +744,8 @@ fn paintSmoke(context: ?*anyopaque, pixels: [*c]u32, raw: ?*anyopaque) callconv(
         v[0] = std.math.clamp((v[0] * @as(f32, @floatFromInt(g.width)) + @as(f32, @floatFromInt(g.x))) / w, 0, 1);
         v[1] = std.math.clamp((v[1] * @as(f32, @floatFromInt(g.height)) + @as(f32, @floatFromInt(g.y))) / h, 0, 1);
     }
+    if (kind == .battery) return self.battery.paintControls(pixels);
+    const menu = &self.workspace_menu;
     const old = menu.material_tint;
     defer menu.material_tint = old;
     menu.material_tint = 0;
@@ -919,4 +935,57 @@ test "native taskbar raster popup material reload, exclusion and unchanged frame
     bar.capturing = true;
     bar.syncSmoke(true);
     try t.expect(bar.dirty and !paintSmoke(&bar, pixels.ptr, &mesh));
+}
+
+test "native taskbar raster battery smoke owns one cleared edge and retires on popup changes" {
+    const t = std.testing;
+    var bar: Bar = .{};
+    bar.configureMaterial(.{ .popup_material_enabled = true, .popup_material = .smoke, .popup_material_intensity = 0.5 });
+    bar.battery.state = .{ .valid = true, .percent = 60 };
+    bar.battery.show();
+    const work: Box = .{ .width = 900, .height = 650 };
+    const anchor: Box = .{ .x = 300, .y = 650, .width = 48, .height = 32 };
+    const ordinary = try t.allocator.alloc(u32, 368 * 372);
+    defer t.allocator.free(ordinary);
+    const controls = try t.allocator.alloc(u32, ordinary.len);
+    defer t.allocator.free(controls);
+    var mesh: @import("../effects/ribbon.zig").Mesh = .{};
+    for ([_]config.types.TaskbarPosition{ .bottom, .top, .left }) |position| {
+        bar.battery.layout(work, anchor, position);
+        const box = bar.menuBox();
+        try t.expect(!bar.menuPhysicalRaster() and box.width == 368);
+        try t.expect(box.height == (if (position.vertical()) @as(i32, 356) else 372));
+        bar.syncSmoke(true);
+        try t.expect(bar.menuPaint(ordinary.ptr));
+        try t.expect(paintSmoke(&bar, controls.ptr, &mesh));
+        try t.expect(mesh.edge == 5 and mesh.count >= 4);
+        const margin = 140 * 368 + 6;
+        try t.expect(ordinary[margin] != 0 and controls[margin] == 0);
+        // The border runs across the entire material, including the
+        // reserved tail row. The battery separator is still painted.
+        const bottom: usize = @intCast((box.height - 1) * box.width + 184);
+        try t.expect(controls[184] != 0 and controls[bottom] != 0 and controls[66 * 368 + 64] != 0);
+        bar.dirty = false;
+        bar.syncSmoke(true);
+        try t.expect(!bar.dirty);
+    }
+    bar.syncSmoke(false);
+    try t.expect(bar.dirty and !paintSmoke(&bar, controls.ptr, &mesh));
+    try t.expect(bar.menuPaint(controls.ptr));
+    try t.expectEqualSlices(u32, ordinary[0 .. 368 * 356], controls[0 .. 368 * 356]);
+    bar.syncSmoke(true);
+    bar.battery.layout(work, anchor, .bottom);
+    try t.expect(!paintSmoke(&bar, controls.ptr, &mesh));
+    bar.syncSmoke(true);
+    try t.expect(paintSmoke(&bar, controls.ptr, &mesh));
+    bar.battery.dismiss();
+    bar.workspace_menu.show(.{ .enabled = true, .current = 1, .existing = 1 });
+    bar.workspace_menu.layout(work, anchor, .{ .enabled = true, .current = 1, .existing = 1 });
+    try t.expect(!paintSmoke(&bar, controls.ptr, &mesh));
+    bar.dirty = false;
+    bar.syncSmoke(true);
+    try t.expect(bar.dirty and paintSmoke(&bar, controls.ptr, &mesh));
+    bar.capturing = true;
+    bar.syncSmoke(true);
+    try t.expect(!paintSmoke(&bar, controls.ptr, &mesh));
 }

@@ -249,7 +249,8 @@ const Shell = struct {
             self.smoke_retired = false;
             if (raster == null and panel.paint_smoke != null and menu.width == panel.menu_width and
                 menu.height == panel.menu_height and menu.width > 0 and menu.height > 0 and
-                menu.width <= 352 and menu.height <= 260)
+                // Battery's largest body includes its failure row and 16px tail.
+                menu.width <= 368 and menu.height <= 530)
             {
                 if (c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, menu.width, menu.height, null, 0)) |image| {
                     if (panel.paint_smoke.?(panel.smoke_context, c.pixman_image_get_data(image), &self.smoke.mesh)) {
