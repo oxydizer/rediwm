@@ -26,6 +26,7 @@ const top: f32 = 42;
 open: bool = false,
 box: Box = .{},
 factor: f32 = 1,
+material_tint: ?f32 = null,
 hover: ?u32 = null,
 pressed: ?u32 = null,
 focus: u32 = 1,
@@ -164,7 +165,9 @@ pub fn paint(self: *Menu, ptr: [*c]u32) bool {
     const palette = ui.theme.shellPalette();
     var renderer = ui.paint.Renderer.init(pixels, self.box.width, self.box.height, self.factor);
     renderer.palette = palette;
-    renderer.fillRect(0, 0, width, height, .{ .color = palette.popup_bg orelse palette.window_bg, .radius = palette.popup_radius });
+    var background = palette.popup_bg orelse palette.window_bg;
+    if (self.material_tint) |alpha| background[3] = alpha;
+    renderer.fillRect(0, 0, width, height, .{ .color = background, .radius = palette.popup_radius });
     renderer.drawText(18, 8, width - 36, 28, .{ .content = i18n.tr("Workspace"), .font_size = 18, .weight = 700, .color = palette.window_fg });
     for (1..native.NATIVE_WORKSPACE_COUNT + 1) |n| {
         const id: u32 = @intCast(n);

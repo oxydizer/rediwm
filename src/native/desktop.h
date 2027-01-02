@@ -29,6 +29,8 @@ struct panel_box {
   bool repaint_probe; /* input: provenance enabled */
   bool backdrops; /* input: the renderer can blur what is below the menu */
   struct native_backdrop menu_backdrop;
+  bool panel_material; /* input: eligible GPU panel, outside protected UI */
+  struct native_backdrop panel_backdrop;
   float desktop_gone; /* how far the windows are gone for a peek at the desktop */
   uint32_t repaint_detail; /* opt-in panel-step provenance */
   bool menu_physical_raster; /* opt-in Start/launcher, notifications and capture picker; logical box unchanged */

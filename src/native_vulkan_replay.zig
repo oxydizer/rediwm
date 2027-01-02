@@ -1,0 +1,11 @@
+//! Entry point linked only into test-vulkan. The ordinary server has no
+//! effect admission, scene flags or foreign submission endpoint.
+const c = @import("native_scene");
+const Vulkan = @import("native_vulkan.zig");
+
+export fn replay_popup_strip(server: *c.struct_server, mesh: *const c.struct_rediwm_ribbon, box: c.struct_rediwm_snap) bool {
+    const gpu = Vulkan.Graphics.from(server.graphics) orelse return false;
+    if (gpu.disabled) return false;
+    @import("native_vulkan_draw.zig").composeWithStrip(gpu, server, null, 0, .{ .mesh = mesh, .box = box }) catch return false;
+    return true;
+}
