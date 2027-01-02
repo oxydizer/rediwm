@@ -131,6 +131,9 @@ const Shell = struct {
         // Window modes and displays are no part of that revision.
         if (server.docks) |docks| docks.*.sync.?(server);
         var panel: c.struct_panel_box = .{ .repaint_probe = server.causal_origin != null, .backdrops = @import("native_backdrop.zig").backdrop_supported(server) };
+        // Fullscreen already removes the panel from the scene in order().
+        if (comptime installed) panel.panel_material = @import("native_options").vulkan and panel.backdrops and
+            server.locker == null and server.guard_view == null and !server.capture_suspended;
         var panel_delay: c_int = 0;
         const primary = server.heads[0].box;
         const bar_dirty = host.panel_step.?(host.context, primary.width, primary.height, server.windows_revision, &panel, &panel_delay);
@@ -213,6 +216,7 @@ const Shell = struct {
             if (panel_raster) |density| {
                 try paintPhysical(&self.panel, bar, density, host.panel_paint_physical.?, host.context);
             } else try paintView(&self.panel, bar, host.panel_paint.?, host.context);
+            self.panel.backdrop = panel.panel_backdrop;
             self.panel_raster = panel_raster;
         } else c.rediwm_node_set_position(nodeOf(&self.panel), bar.x, bar.y);
         if (menu_dirty) {

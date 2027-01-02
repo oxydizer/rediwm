@@ -14,6 +14,7 @@ const a = std.heap.c_allocator;
 const icons = @import("../icon_service.zig");
 const applications = @import("../start_menu/applications.zig");
 const Bar = @This();
+const material = @import("../effects/popup_material.zig");
 pub const start_id = std.math.maxInt(u64);
 pub const capture_id = start_id - 1;
 pub const notice_id = start_id - 2;
@@ -105,6 +106,8 @@ scratch: std.ArrayList(u32) = .empty,
 strings: std.heap.ArenaAllocator = .init(a),
 revision: ?u64 = null,
 dirty: bool = true,
+configured_frost: ?material.Look = null,
+frost: ?material.Look = null,
 hover: u64 = 0,
 pressed: u64 = 0,
 /// A held chip. It clicks unless the pointer traveled; then it moves.
@@ -170,6 +173,7 @@ pub fn init(self: *Bar, io: std.Io, env: std.process.Environ, prefs: ?*const con
 /// The taskbar's part of the config, at the start and after each save.
 pub fn applyPreferences(self: *Bar, loaded: *const config.loader.Config) void {
     ui.anim.applySettings(loaded.animations);
+    self.configureFrost(loaded.compositor);
     self.sections = loaded.compositor.taskbar_items;
     self.position = loaded.compositor.taskbar_position;
     self.alignment = loaded.compositor.taskbar_alignment;
@@ -561,6 +565,7 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
         self.dirty = true;
     }
     if (self.window_menu.open and !self.window_menu.valid(server)) self.dismiss();
+    self.syncFrost(result.panel_material);
     if (self.window_menu.open and self.window_menu.frosted != result.backdrops) {
         self.window_menu.frosted = result.backdrops;
         self.dirty = true;
@@ -637,8 +642,29 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
     result.menu_height = menu.height;
     result.menu_physical_raster = self.menuPhysicalRaster();
     if (self.activeMenu() == .window_menu) result.menu_backdrop = self.window_menu.backdrop();
+    result.panel_backdrop = self.panelBackdrop();
     result.repaint_detail = detail;
     return self.dirty;
+}
+
+fn configureFrost(self: *Bar, prefs: config.loader.CompositorConfig) void {
+    self.configured_frost = if (prefs.taskbar_material == .frosted) material.resolveTaskbar(prefs, true) else null;
+}
+
+fn syncFrost(self: *Bar, available: bool) void {
+    const wanted = if (available) self.configured_frost else null;
+    if (std.meta.eql(wanted, self.frost)) return;
+    self.frost = wanted;
+    self.dirty = true;
+}
+
+fn panelBackdrop(self: *const Bar) native.struct_native_backdrop {
+    const look = self.frost orelse return .{};
+    return .{
+        .sigma = look.blur,
+        .saturation = material.blur_saturation,
+        .radius = @import("shape.zig").effectiveRadius(ui.theme.global.taskbar_radius, @min(self.box.width, self.box.height)),
+    };
 }
 
 const bar_paint = @import("native_bar_paint.zig");
@@ -659,4 +685,42 @@ pub const snapshot = bar_inspection.snapshot;
 
 test {
     _ = @import("native_tests.zig");
+}
+
+test "native taskbar raster frost follows Classic and retires on capability loss" {
+    var bar: Bar = .{ .box = .{ .width = 64, .height = 24 }, .dirty = false };
+    var prefs: config.loader.CompositorConfig = .{};
+    bar.configureFrost(prefs);
+    bar.syncFrost(true);
+    try std.testing.expect(!bar.dirty and bar.frost == null);
+    prefs.taskbar_material_enabled = true;
+    prefs.taskbar_material = .frosted;
+    prefs.taskbar_material_intensity = 0.5;
+    bar.configureFrost(prefs);
+    bar.syncFrost(false);
+    try std.testing.expect(!bar.dirty and bar.panelBackdrop().sigma == 0);
+    bar.syncFrost(true);
+    const look = material.resolveTaskbar(prefs, true).?;
+    try std.testing.expect(bar.dirty and bar.panelBackdrop().sigma == look.blur);
+    try std.testing.expectEqual(material.blur_saturation, bar.panelBackdrop().saturation);
+    var strip: StripPaint = .{
+        .look = .{ .width = 64, .height = 24, .radius = 4, .outline = 1, .flush = false, .top = false },
+        .start = .{}, .logo = null, .sample = .{ .hover = 0, .open_amt = 0 },
+        .capture = .{}, .capture_hover = 0, .capture_press = 1,
+        .tint = bar.frost.?.tint,
+    };
+    var pixels: [64 * 24]u32 = undefined;
+    strip.render(&pixels, 64, 24, true);
+    var expected = @import("types.zig").Color.bar_fill();
+    expected.a = look.tint;
+    try std.testing.expectEqual(expected.argb(), pixels[12 * 64 + 32]);
+    try std.testing.expectEqual(@as(u32, 0), pixels[0]);
+    bar.dirty = false;
+    bar.syncFrost(true);
+    try std.testing.expect(!bar.dirty);
+    bar.syncFrost(false);
+    try std.testing.expect(bar.dirty and bar.frost == null and bar.panelBackdrop().sigma == 0);
+    strip.tint = null;
+    strip.render(&pixels, 64, 24, true);
+    try std.testing.expectEqual(@import("types.zig").Color.bar_fill().argb(), pixels[12 * 64 + 32]);
 }
