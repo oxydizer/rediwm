@@ -17,6 +17,8 @@ const Job = model_mod.Job;
 const Focus = panel.Focus;
 const Hit = panel.Hit;
 const Menu = @This();
+const surface = @import("../shell_surface_geometry.zig");
+const Raster = surface.Raster;
 
 pub const Intent = struct { role: Focus, id: u64, epoch: u64, stamp: u64 };
 
@@ -41,6 +43,7 @@ paint_stamps: [288]?u64 = @splat(null),
 painting_model: ?*const Model = null,
 epoch: u64 = 0,
 paint_epoch: u64 = 0,
+painted: ?struct { raster: Raster, model: *const Model, revision: u64 } = null,
 
 pub fn show(self: *Menu, model: *const Model, epoch: u64) void {
     if (!model.present()) return;
@@ -127,6 +130,7 @@ fn makeIntent(self: *const Menu, model: *const Model, index: usize) ?Intent {
 }
 
 pub fn layout(self: *Menu, work: Box, anchor: Box, position: Position, model: *const Model, epoch: u64) void {
+    self.painted = null;
     const previous = self.box;
     self.box = .{};
     defer if (!std.meta.eql(previous, self.box)) {
@@ -199,14 +203,46 @@ pub fn hitGlow(self: *Menu, rect: Rect, role: Focus, id: u64, clip: ?Rect) Butto
     return .{ .focused = state.focused, .pointer = state.pointer, .proximity_distance = glow.distance, .proximity_x = glow.x, .proximity_y = glow.y };
 }
 
+pub fn supportsSmoke(self: *const Menu, model: *const Model, epoch: u64) bool {
+    // A pointed tail needs the conventional silhouette. Never truncate a long list.
+    return self.open and self.epoch == epoch and model.present() and self.factor == 1 and
+        self.box.width == 400 and self.box.height > 0 and self.box.height <= 710 and
+        (self.tail.height == 0 or ui.theme.shellPalette().popup_blur);
+}
+
 pub fn paint(self: *Menu, model: *const Model, pixels: [*c]u32) bool {
-    if (!self.open or self.box.width <= 0 or self.box.height <= 0) return false;
-    const buf = pixels[0..@intCast(self.box.width * self.box.height)];
+    self.painted = null;
+    return self.paintLayer(model, pixels, Raster.atDensity(self.box.width, self.box.height, 1) orelse return false, false);
+}
+
+pub fn paintAtScale(self: *Menu, model: *const Model, pixels: [*c]u32, width: i32, height: i32, density: f32) bool {
+    self.painted = null;
+    const raster = Raster.forMenu(self.box, Box{ .width = width, .height = height }) orelse return false;
+    if (raster.scale != density or !self.paintLayer(model, pixels, raster, false)) return false;
+    self.painted = .{ .raster = raster, .model = model, .revision = model.revision };
+    return true;
+}
+
+pub fn paintControls(self: *const Menu, model: *const Model, epoch: u64, pixels: [*c]u32, raster: Raster) bool {
+    const ink = self.painted orelse return false;
+    if (!self.supportsSmoke(model, epoch) or self.paint_epoch != epoch or ink.model != model or
+        ink.revision != model.revision or !std.meta.eql(ink.raster, raster)) return false;
+    // The conventional pass alone owns hit registration and action stamps.
+    var copy = self.*;
+    return copy.paintLayer(model, pixels, raster, true);
+}
+
+fn paintLayer(self: *Menu, model: *const Model, pixels: [*c]u32, raster: Raster, edge_only: bool) bool {
+    if (!self.open or pixels == null) return false;
+    const frame = surface.SurfaceFrame.init(raster, self.factor) orelse return false;
+    const buf = pixels[0 .. frame.pixelCount() orelse return false];
     @memset(buf, 0);
-    var renderer = ui.paint.Renderer.init(buf, self.box.width, self.box.height, self.factor);
+    var renderer = ui.paint.Renderer.init(buf, raster.width, raster.height, frame.paintScale());
     const colors = ui.theme.shellPalette();
     renderer.palette = colors;
-    self.tail.paint(&renderer, panel.width, self.height);
+    if (edge_only) {
+        @import("preview_frame.zig").paintEdge(&renderer, panel.width, self.height, .{ 0, 0, 0, 0 });
+    } else self.tail.paint(&renderer, panel.width, self.height);
     self.hit_count = 0;
     self.paint_epoch = self.epoch;
     self.painting_model = model;

@@ -481,6 +481,7 @@ pub fn menuPhysicalRaster(self: *const Bar) bool {
     return switch (self.activeMenu()) {
         .start, .notices, .emoji, .volume, .window_menu, .picker => true,
         .calendar => self.smoke_owner == .calendar,
+        .transfers => self.smoke_owner == .transfers,
         .none => self.notices.visible(),
         else => false,
     };
@@ -492,6 +493,7 @@ pub fn menuPaintPhysical(self: *Bar, pixels: [*c]u32, width: i32, height: i32, s
         .emoji => self.emoji.paintAtScale(pixels, width, height, scale),
         .volume => self.volume.paintAtScale(pixels, width, height, scale),
         .calendar => self.calendar.paintAtScale(pixels, width, height, scale),
+        .transfers => self.transfers.paintAtScale(self.transfer_model orelse return false, pixels, width, height, scale),
         .window_menu => self.window_menu.paintAtScale(pixels, width, height, scale),
         .picker => self.picker.paintAtScale(pixels, width, height, scale),
         .notices, .none => self.notices.paintAtScale(pixels, width, height, scale),
@@ -634,7 +636,10 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
     }
     if (self.dirty) self.arrange();
     self.syncPopup(result.panel_material);
-    self.syncSmoke(if (self.activeMenu() == .calendar) result.calendar_smoke else result.workspace_smoke);
+    self.syncSmoke(switch (self.activeMenu()) {
+        .calendar, .transfers => result.single_head_smoke,
+        else => result.workspace_smoke,
+    });
     result.* = .{ .x = self.box.x, .y = self.box.y, .width = self.box.width, .height = self.box.height, .work_x = self.work.x, .work_y = self.work.y, .work_width = self.work.width, .work_height = self.work.height, .desktop_gone = gone };
     const tip = if (self.activeMenu() == .start) self.start.tip else Box{};
     const frame = self.slide.step(self.activeMenu(), self.menuBox(), tip, self.menuBox().width > 0, self.position, ui.anim.nowMs(), delay);
@@ -709,7 +714,8 @@ fn syncSmoke(self: *Bar, available: bool) void {
     const menu = self.activeMenu();
     const wanted = if (available and !self.capturing and !self.picker.retiring and
         (menu == .workspace_menu or menu == .battery or menu == .volume or
-        (menu == .calendar and self.calendar.supportsSmoke()))) self.configured_smoke else null;
+        (menu == .calendar and self.calendar.supportsSmoke()) or
+        (menu == .transfers and self.transfer_model != null and self.transfers.supportsSmoke(self.transfer_model.?, self.transfer_epoch)))) self.configured_smoke else null;
     const owner = if (wanted != null) menu else Menu.none;
     const box = if (wanted != null) self.menuBox() else Box{};
     if (self.smoke_owner == owner and std.meta.eql(self.smoke_box, box) and
@@ -733,11 +739,12 @@ fn paintSmokeRaster(context: ?*anyopaque, pixels: [*c]u32, raw: ?*anyopaque, wid
     const kind = self.activeMenu();
     if (kind != self.smoke_owner or self.capturing or self.picker.retiring or
         !std.meta.eql(self.menuBox(), self.smoke_box)) return false;
-    if (kind != .volume and kind != .calendar and (width != self.smoke_box.width or height != self.smoke_box.height or density != 1)) return false;
+    if (kind != .volume and kind != .calendar and kind != .transfers and (width != self.smoke_box.width or height != self.smoke_box.height or density != 1)) return false;
     const raster = @import("../shell_surface_geometry.zig").Raster.atDensity(width, height, density) orelse return false;
     const factor = switch (kind) {
         .volume => self.volume.factor * density,
         .calendar => self.calendar.factor * density,
+        .transfers => self.transfers.factor * density,
         .workspace_menu => self.workspace_menu.factor,
         .battery => self.battery.factor,
         else => return false,
@@ -757,6 +764,7 @@ fn paintSmokeRaster(context: ?*anyopaque, pixels: [*c]u32, raw: ?*anyopaque, wid
     }
     if (kind == .volume) return self.volume.paintControls(pixels, raster);
     if (kind == .calendar) return self.calendar.paintControls(pixels, raster);
+    if (kind == .transfers) return self.transfers.paintControls(self.transfer_model orelse return false, self.transfer_epoch, pixels, raster);
     if (kind == .battery) return self.battery.paintControls(pixels);
     const menu = &self.workspace_menu;
     const old = menu.material_tint;
@@ -1048,4 +1056,45 @@ test "native taskbar raster calendar smoke matches physical layout and rejects s
     bar.syncSmoke(false);
     try t.expect(!bar.menuPhysicalRaster() and bar.menuPaint(pixels.ptr));
     try t.expect(!paintSmokeRaster(&bar, pixels.ptr, &mesh, width, height, raster.scale));
+}
+
+test "native taskbar raster transfers smoke keeps logical hits and requires current physical ink" {
+    const t = std.testing;
+    var bar: Bar = .{};
+    const popup = &bar.transfers;
+    const model = try t.allocator.create(@import("../transfers/model.zig").Model);
+    defer t.allocator.destroy(model);
+    model.* = .{};
+    try t.expect(try model.applyLine(t.allocator, "{\"version\":1,\"event\":\"snapshot\",\"sequence\":1,\"jobs\":[{\"id\":17,\"kind\":\"copy\",\"state\":\"running\",\"label\":\"a.iso\",\"destination\":\"/tmp\",\"completed_bytes\":20,\"total_bytes\":100}]}"));
+    bar.applyTransfers(model, 9);
+    bar.configureMaterial(.{ .popup_material_enabled = true, .popup_material = .smoke, .popup_material_intensity = 0.5 });
+    popup.show(model, 9);
+    popup.layout(.{ .width = 960, .height = 640 }, .{ .width = 40, .height = 40 }, .left, model, 9);
+    bar.syncSmoke(true);
+    try t.expect(bar.menuPhysicalRaster() and popup.box.width == 400);
+    const height = @divTrunc(popup.box.height * 5 + 3, 4);
+    const size: usize = @intCast(500 * height);
+    const pixels = try t.allocator.alloc(u32, size + 1);
+    defer t.allocator.free(pixels);
+    pixels[size] = 0x12345678;
+    try t.expect(bar.menuPaint(pixels.ptr) and popup.hit_count > 0);
+    const first = popup.hits[0];
+    const hits = popup.hit_count;
+    try t.expect(bar.menuPaintPhysical(pixels.ptr, 500, height, 1.25));
+    var mesh: @import("../effects/ribbon.zig").Mesh = .{};
+    try t.expect(!paintSmokeRaster(&bar, pixels.ptr, &mesh, 499, height, 1.25));
+    try t.expect(paintSmokeRaster(&bar, pixels.ptr, &mesh, 500, height, 1.25));
+    try t.expect(mesh.edge == 5 and mesh.count >= 4 and pixels[size] == 0x12345678);
+    try t.expectEqual(hits, popup.hit_count);
+    try t.expectEqualDeep(first, popup.hits[0]);
+    popup.box.x += 1;
+    try t.expect(!paintSmokeRaster(&bar, pixels.ptr, &mesh, 500, height, 1.25));
+    popup.box.x -= 1;
+    model.revision += 1;
+    try t.expect(!paintSmokeRaster(&bar, pixels.ptr, &mesh, 500, height, 1.25));
+    try t.expect(bar.menuPaintPhysical(pixels.ptr, 500, height, 1.25));
+    bar.applyTransfers(model, 10);
+    try t.expect(!paintSmokeRaster(&bar, pixels.ptr, &mesh, 500, height, 1.25));
+    bar.syncSmoke(true);
+    try t.expect(!bar.menuPhysicalRaster() and bar.menuPaint(pixels.ptr));
 }

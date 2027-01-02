@@ -141,7 +141,7 @@ const Shell = struct {
             server.locker == null and server.guard_view == null and !server.capture_suspended;
         panel.workspace_smoke = @hasDecl(c, "vulkan_start") and panel.panel_material and server.head_count != 0 and
             server.heads[0].hdr_white == 0 and server.desktop_capture_pending == null and server.captures.next == &server.captures;
-        panel.calendar_smoke = panel.workspace_smoke and server.head_count == 1 and
+        panel.single_head_smoke = panel.workspace_smoke and server.head_count == 1 and
             !self.switcher_visible and !self.capturePickerOpen() and server.move_perimeter == null and
             server.heads[0].mode.transform == 0;
         var panel_delay: c_int = 0;
@@ -251,10 +251,11 @@ const Shell = struct {
             self.releaseControls();
             self.smoke_retired = false;
             const ink = raster orelse Raster{ .width = menu.width, .height = menu.height, .scale = 1 };
-            // Volume fits 388 x 739 logical units including media and the
-            // caret. Cap the second image at 2x, never downsample to fit.
+            // Transfers is wider than Volume. Trade height for width
+            // within the same second-image pixel budget at 2x.
             const fits = if (raster != null)
-                menu.width <= 388 and menu.height <= 739 and ink.width <= 776 and ink.height <= 1478
+                (menu.width <= 388 and menu.height <= 739 and ink.width <= 776 and ink.height <= 1478) or
+                    (menu.width == 400 and menu.height <= 710 and ink.width <= 800 and ink.height <= 1420)
             else
                 menu.width <= 368 and menu.height <= 530;
             if (panel.paint_smoke != null and panel.menu_physical_raster == (raster != null) and fits and
