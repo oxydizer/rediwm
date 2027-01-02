@@ -91,6 +91,7 @@ static int property(VTermProp prop, VTermValue *val, void *user) {
 }
 static int clear_history(void *user) {
     FT *t=user;
+    t->history_revision++;
     ft_screen_clear_history(t);
     ft_graphics_prune(t);
     mark_all(t);
@@ -275,6 +276,7 @@ void ft_resize(FT *t, int rows, int cols) {
     if (!t->vt) return;
     if (rows<1 || rows>GRID_MAX || cols<2 || cols>GRID_MAX || (rows==t->rows && cols==t->cols)) return;
     if (setjmp(t->allocation_failure)) { allocation_failed(t); return; }
+    t->history_revision++;
     t->rows=rows; t->cols=cols;
     vterm_set_size(t->vt,rows,cols); vterm_screen_flush_damage(t->screen);
     apply_winsize(t);
@@ -537,6 +539,7 @@ bool ft_wrapped_at(FT *t, int64_t line_number) {
     const VTermLineInfo *info=next-count<t->rows ? vterm_state_get_lineinfo(t->state,next-count) : NULL;
     return info && info->continuation;
 }
+uint64_t ft_history_revision(const FT *t) { return t->history_revision; }
 int ft_history(const FT *t) { return t->history.count; }
 int ft_offset(const FT *t) { return t->offset; }
 void ft_scroll(FT *t, int lines) {

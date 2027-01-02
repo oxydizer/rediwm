@@ -34,7 +34,66 @@ pub const Choice = enum { keep, next, previous };
 const Cell = struct { line: i64, col: i32, width: i32 };
 const Hit = struct { span: Span, index: u32 };
 
+// Only cache logical lines whose following row is also immutable. A wrap
+// into the live grid can still change. The ring uses absolute line numbers
+// so normal scrolling and eviction don't invalidate the rest of history.
+const Summary = struct {
+    start: i64,
+    end: i64,
+    total: u32,
+    first: ?Span,
+    last: ?Span,
+
+    fn reuse(self: Summary, found: *Found, current: ?Span, viewport: i64) bool {
+        if (self.total == 0) return true;
+        // A navigation pivot inside this line may need an interior match.
+        if (self.total > 2) {
+            if (viewport > self.start and viewport < self.end) return false;
+            if (current) |kept| if (kept.start.line >= self.start and kept.start.line < self.end) return false;
+        }
+        consider(found, self.first.?, current, viewport);
+        if (self.total > 1) {
+            found.total += self.total - 2;
+            consider(found, self.last.?, current, viewport);
+        }
+        return true;
+    }
+};
+
+const History = struct {
+    session: ?*tc.FT = null,
+    revision: u64 = 0,
+    query: std.ArrayList(u8) = .empty,
+    slots: std.ArrayList(?Summary) = .empty,
+
+    pub fn reset(self: *History) void {
+        self.session = null;
+        self.slots.clearRetainingCapacity();
+        self.query.clearRetainingCapacity();
+    }
+
+    fn prepareHistory(self: *History, allocator: std.mem.Allocator, session: *tc.FT, query: []const u8) !void {
+        if (tc.ft_alternate(session)) return;
+        const count: usize = @intCast(tc.ft_history(session));
+        if (count == 0) return;
+        const revision = tc.ft_history_revision(session);
+        if (session == self.session and revision == self.revision and count <= self.slots.items.len and
+            std.mem.eql(u8, query, self.query.items)) return;
+        self.reset();
+        try self.query.appendSlice(allocator, query);
+        try self.slots.resize(allocator, std.math.ceilPowerOfTwoAssert(usize, count));
+        @memset(self.slots.items, null);
+        self.revision = revision;
+        self.session = session;
+    }
+
+    fn slot(self: *History, line: i64) *?Summary {
+        return &self.slots.items[@intCast(@mod(line, @as(i64, @intCast(self.slots.items.len))))];
+    }
+};
+
 pub const Scratch = struct {
+    history: History = .{},
     text: std.ArrayList(u8) = .empty,
     map: std.ArrayList(Cell) = .empty,
     needle: std.ArrayList(u8) = .empty,
@@ -48,6 +107,8 @@ pub const Scratch = struct {
     session: ?*tc.FT = null,
 
     pub fn deinit(self: *Scratch, allocator: std.mem.Allocator) void {
+        self.history.query.deinit(allocator);
+        self.history.slots.deinit(allocator);
         self.text.deinit(allocator);
         self.map.deinit(allocator);
         self.needle.deinit(allocator);
@@ -191,14 +252,21 @@ fn consider(found: *Found, span: Span, current: ?Span, viewport: i64) void {
     if (found.viewport_hit == null and span.start.line >= viewport) found.viewport_hit = hit;
 }
 
-fn eachOnLine(found: *Found, scratch: *const Scratch, current: ?Span, viewport: i64) void {
+fn eachOnLine(found: *Found, scratch: *const Scratch, current: ?Span, viewport: i64, summary: *Summary) void {
     const needle = scratch.needle.items;
     if (needle.len == 0 or scratch.map.items.len < needle.len) return;
     var from: usize = 0;
     while (std.mem.indexOfPos(u8, scratch.text.items, from, needle)) |pos| {
         const end = pos + needle.len;
         if (end > scratch.map.items.len) break;
-        consider(found, spanAt(scratch, pos, end), current, viewport);
+        const span = spanAt(scratch, pos, end);
+        const before = found.total;
+        consider(found, span, current, viewport);
+        if (before != found.total) {
+            summary.total += 1;
+            if (summary.first == null) summary.first = span;
+            summary.last = span;
+        }
         from = end;
     }
 }
@@ -208,12 +276,24 @@ fn walk(allocator: std.mem.Allocator, session: *tc.FT, query: []const u8, curren
     if (!try prepare(allocator, scratch, query)) return found;
     scratch.invalidate();
     const range = bounds(session);
+    try scratch.history.prepareHistory(allocator, session, query);
+    const top = tc.ft_line(session);
     var line = range.first;
     while (line < range.last) {
+        if (line < top) {
+            if (scratch.history.slot(line).*) |cached| {
+                if (cached.start == line and cached.reuse(&found, current, viewport)) {
+                    line = cached.end;
+                    continue;
+                }
+            }
+        }
         try ensureLine(allocator, session, line, scratch);
-        eachOnLine(&found, scratch, current, viewport);
         const next = scratch.built_end;
         if (next <= line) break;
+        var summary: Summary = .{ .start = line, .end = next, .total = 0, .first = null, .last = null };
+        eachOnLine(&found, scratch, current, viewport, &summary);
+        if (next < top) scratch.history.slot(line).* = summary;
         line = next;
     }
     return found;
@@ -302,6 +382,37 @@ test "search finds scrollback, wraps a match and ignores ASCII case" {
 
     try testing.expect((try place(testing.allocator, session, "Needle", null, viewport, .keep, &scratch)) == null);
     try testing.expect((try place(testing.allocator, session, "hel\nlo", null, viewport, .keep, &scratch)) == null);
+}
+
+test "cached scrollback agrees with a fresh search across streaming, eviction and reflow" {
+    const session = tc.ft_new(4, 12) orelse return error.OutOfMemory;
+    defer tc.ft_free(session);
+    var scratch: Scratch = .{};
+    defer scratch.deinit(testing.allocator);
+    for (0..4100) |_| feed(session, "hit hit hit\r\n");
+    var current: ?Span = null;
+    for (0..8) |i| {
+        switch (i) {
+            1 => feed(session, "hit\r\n"),
+            2 => feed(session, "long wrapped hit hit hit hit\r\n"),
+            3 => tc.ft_resize(session, 5, 8),
+            4 => feed(session, "\x1b[?1049h\x1b[Hhit"),
+            5 => feed(session, "\x1b[?1049l"),
+            6 => feed(session, "\x1b[3J"),
+            else => {},
+        }
+        const viewport = tc.ft_line(session) - tc.ft_history(session);
+        const query = if (i == 7) "other" else "hit";
+        for ([_]Choice{ .keep, .next, .next, .previous }) |choice| {
+            var fresh: Scratch = .{};
+            defer fresh.deinit(testing.allocator);
+            const expected = try place(testing.allocator, session, query, current, viewport, choice, &fresh);
+            const actual = try place(testing.allocator, session, query, current, viewport, choice, &scratch);
+            try testing.expectEqualDeep(expected, actual);
+            current = if (actual) |hit| hit.span else null;
+        }
+        if (i == 0) try testing.expectEqual(@as(u32, 3), scratch.history.slot(viewport).*.?.total);
+    }
 }
 
 test "search joins a wrapped line and does not cross a newline" {

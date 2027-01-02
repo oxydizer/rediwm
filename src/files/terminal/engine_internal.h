@@ -36,6 +36,7 @@ struct ft_terminal {
     struct ft_history history;
     int offset;
     int64_t line;
+    uint64_t history_revision;
     char output[OUTPUT_BYTES];
     size_t out_start, out_len;
     struct ft_request request;
