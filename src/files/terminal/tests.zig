@@ -323,8 +323,11 @@ test "terminal encodes controls, application cursors, bracketed paste and mouse 
     tc.ft_key(t, c.XKB_KEY_KP_Up, "", 0, 0);
     tc.ft_key(t, c.XKB_KEY_KP_8, "8", 1, 0);
     try std.testing.expectEqualStrings("\x1bOA\x1bOA8", bytes[0..tc.ft_take_output(t, &bytes, bytes.len)]);
+    const mixed = "one\r\ntwo\nthree\rfour";
+    try std.testing.expect(tc.ft_paste(t, mixed, mixed.len));
+    try std.testing.expectEqualStrings("one\rtwo\rthree\rfour", bytes[0..tc.ft_take_output(t, &bytes, bytes.len)]);
     feed(t, "\x1b[?2004h");
-    try std.testing.expect(tc.ft_paste(t, "hi\n\x1btext", 8));
+    try std.testing.expect(tc.ft_paste(t, "hi\r\n\x1btext", 9));
     try std.testing.expectEqualStrings("\x1b[200~hi\rtext\x1b[201~", bytes[0..tc.ft_take_output(t, &bytes, bytes.len)]);
     feed(t, "\x1b[?1000h\x1b[?1006h");
     try std.testing.expect(tc.ft_mouse_mode(t) != 0);
