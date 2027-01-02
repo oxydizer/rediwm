@@ -218,6 +218,7 @@ fn state(context: *anyopaque, a: A) !settings.State {
         .key_repeat_delay = @intCast(@min(input.key_repeat_delay, std.math.maxInt(i32))),
         .key_repeat_rate = @intCast(@min(input.key_repeat_rate, std.math.maxInt(i32))),
         .cursor_theme = @import("native_session.zig").cursorSelection(self.env, if (self.preferences) |*prefs| prefs else null).name,
+        .hyprcursor_theme = @import("native_cursor_theme.zig").activeId(self),
         .active_layout = self.sources.group orelse 0,
         .radios_before = self.radios_before,
         .bass = bassState(self),
@@ -590,8 +591,14 @@ fn action(context: *anyopaque, caller: Ipc.Caller, change: settings.Action) !?vo
         },
         // Only that it loads: the save that follows is what applies it.
         .cursor_theme => |theme| {
-            if (theme.hyprcursor.len != 0) return error.Unsupported;
             if (!cursorLoads(self, theme.xcursor)) return error.CursorThemeNotLoaded;
+            if (theme.hyprcursor.len != 0) {
+                if (!self.managed_seat) return error.Unsupported;
+                var staged = @import("native_cursor_theme.zig").Hypr.load(self.io, theme.hyprcursor,
+                    if (self.preferences) |*prefs| prefs.input.cursor_size else (config.loader.InputConfig{}).cursor_size) catch
+                    return error.CursorThemeNotLoaded;
+                staged.deinit();
+            }
         },
         .bass, .treble => |value| {
             const manager = self.audio.manager orelse return error.Unavailable;

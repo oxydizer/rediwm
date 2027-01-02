@@ -157,6 +157,8 @@ pub const Host = struct {
     accel_profile: config.types.AccelProfile = .flat,
     accel_curve: config.types.AccelCurve = undefined,
     cursor_theme: ?ui.xcursor.Theme = null,
+    cursor_hypr: ?@import("native_cursor_theme.zig").Hypr = null,
+    cursor_hypr_checked: bool = false,
     cursor_scaled: std.ArrayList(@import("native_cursor_theme.zig").Scaled) = .empty,
     io: std.Io,
     env: std.process.Environ,
@@ -1061,6 +1063,7 @@ test {
     _ = @import("taskbar/native_volume.zig");
     _ = @import("taskbar/native.zig");
     _ = @import("taskbar/native_settings.zig");
+    _ = @import("native_cursor_theme.zig");
     _ = @import("capture/clipboard_grant.zig");
     _ = @import("screenshot/worker.zig");
     _ = @import("native_screenshot_host.zig");

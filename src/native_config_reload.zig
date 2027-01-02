@@ -44,7 +44,7 @@ pub const State = struct {
     /// hardware refused. The refused ones are not tried again.
     fallback: ?loader.Config = null,
     /// Cursor pixels the input code may still draw.
-    retired_cursors: std.ArrayList(ui.xcursor.Theme) = .empty,
+    retired_cursors: std.ArrayList(@import("native_cursor_theme.zig").Retired) = .empty,
 };
 
 pub fn start(self: *Host) !void {
@@ -376,7 +376,8 @@ fn applyInput(self: *Host, old: *const loader.Config, now: *const loader.Config)
     self.pointer_refresh_pending = true;
     const before = session.cursorSelection(self.env, old);
     const after = session.cursorSelection(self.env, now);
-    const cursor_changed = before.size != after.size or !textEql(before.name, after.name);
+    const cursor_changed = before.size != after.size or !textEql(before.name, after.name) or
+        !textEql(old.input.hyprcursor_theme, now.input.hyprcursor_theme);
     if (cursor_changed) @import("native_cursor_theme.zig").retire(self, &self.config_reload.retired_cursors) catch return;
     if (cursor_changed or old.input.key_repeat_rate != now.input.key_repeat_rate or old.input.key_repeat_delay != now.input.key_repeat_delay or
         !config.keymap.namesEqual(old.input, now.input) or !textEql(old.input.xkb_labels, now.input.xkb_labels))
