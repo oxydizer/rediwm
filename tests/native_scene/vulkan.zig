@@ -556,6 +556,7 @@ export fn vkCmdCopyBufferToImage(_: Handle, buffer: Handle, image: Handle, layou
     known(.image, image);
     log(.command, .{ number(image), layout, count });
     walk(copy.*);
+    if (strip_probe) |*probe| probe.uploads += 1;
     mixBytes(copy.bufferOffset, @as(u64, copy.imageExtent.width) * copy.imageExtent.height * 4);
 }
 export fn vkCmdCopyImageToBuffer(_: Handle, image: Handle, layout: u32, buffer: Handle, count: u32, copy: *const c.VkBufferImageCopy) void {
@@ -1015,6 +1016,7 @@ extern fn replay_popup_strip(server: *Server, mesh: *const c.struct_rediwm_ribbo
 var strip_probe: ?struct {
     vertex_offset: u64 = 0,
     check_owner: bool = false,
+    uploads: usize = 0,
     quad_count: usize = 0,
     before: usize = 0,
     clip: c.VkRect2D = .{},
@@ -1111,7 +1113,7 @@ test "procedural popup strip inherits damage, uploads once per frame and leaves 
             const controls = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 8, 8, null, 0).?;
             defer _ = c.pixman_image_unref(controls);
             mesh.edge = 5;
-            const layer: c.struct_workspace_smoke = .{ .owner = &owner, .controls = controls, .mesh = mesh };
+            var layer: c.struct_workspace_smoke = .{ .owner = &owner, .controls = controls, .mesh = mesh };
             server.workspace_smoke = &layer;
             defer server.workspace_smoke = null;
             var stack = [_]c.struct_scene_draw{ draw, .{
@@ -1129,10 +1131,18 @@ test "procedural popup strip inherits damage, uploads once per frame and leaves 
             try expect(probe.clip.extent.width == 10 and probe.clip.extent.height == 10);
             try expect(probe.scissor.extent.width == 16 and probe.vertex_offset == 0);
             try std.testing.expectEqualDeep([4]f32{ 10, 5, 1, 12.5 }, probe.vertices[3]);
+            const uploads = probe.uploads;
+            const controls_view = probe.strip_view;
+            try expect(server.smoke_submitted);
+            server.smoke_submitted = false;
+            layer.mesh.fade[1] = 0.5;
             stack[1].backdrop = .{};
             server.damage = .{ .x = 7, .y = 8, .width = 8, .height = 8 };
             try expect(c.vulkan_frame(&server));
             try expect(probe.draws == 2 and probe.clip.offset.x == 7 and probe.clip.extent.width == 5);
+            try expect(server.smoke_submitted and probe.params.fade[1] == 0.5);
+            try expect(probe.uploads == uploads and probe.strip_view == controls_view);
+            server.smoke_submitted = false;
             server.capture_suspended = true;
             try expect(c.vulkan_frame(&server));
             server.capture_suspended = false;
@@ -1141,7 +1151,12 @@ test "procedural popup strip inherits damage, uploads once per frame and leaves 
             server.guard_view = null;
             server.heads[0].hdr_white = 100;
             try expect(c.vulkan_frame(&server));
-            try expect(probe.draws == 2);
+            try expect(probe.draws == 2 and !server.smoke_submitted);
+            // Retire the borrowed layer and return to ordinary SDR composition.
+            server.workspace_smoke = null;
+            server.heads[0].hdr_white = 0;
+            try expect(c.vulkan_frame(&server));
+            try expect(probe.draws == 2 and !server.smoke_submitted);
         }
         try expect(objects.count() == 0);
     }

@@ -688,10 +688,15 @@ pub fn composeWithStrip(gpu: *Graphics, server: *c.struct_server, output: ?*Impo
     try frame.drawScene(gpu, server, items, &render, if (frame.hdr) gpu.fp16.handle else if (output) |target| target.picture.handle else gpu.target.handle, strip);
     if (frame.hdr) try frame.encodeHdr(gpu, &render, output.?);
     for (gpu.reads[0..gpu.read_count]) |image| dma.transfer(gpu, image, false, c.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, c.VK_ACCESS_SHADER_READ_BIT);
-    const target = output orelse return frame.copyToOutput(gpu, server);
+    const target = output orelse {
+        try frame.copyToOutput(gpu, server);
+        if (smoke != null and smoke.?.owner != null) server.smoke_submitted = true;
+        return;
+    };
     dma.transfer(gpu, target, false, c.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, c.VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
     try check(gpu.deviceResult(c.vkEndCommandBuffer(gpu.commands)), "vkEndCommandBuffer");
     try dma.submit(gpu, server, target);
+    if (smoke != null and smoke.?.owner != null) server.smoke_submitted = true;
 }
 
 // Copy an imported client image into its software backing.

@@ -168,6 +168,7 @@ fn engage(server: *Server, origin: c.enum_lock_origin) void {
     const host = server.desktop_input;
     if (origin != c.LOCK_POLKIT) host.*.announce_lock.?(host.*.context, true);
     server.locker = &server.guard;
+    @import("native_workspace_drift.zig").notify(server, .retire);
     if (comptime @hasDecl(@import("root"), "Host"))
         @import("native_auto_layout.zig").cancelInvisibleSlides(server);
     if (server.clipboard_access_changed) |notify| notify(server.seat);

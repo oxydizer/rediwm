@@ -109,6 +109,7 @@ dirty: bool = true,
 configured_material: ?material.Look = null,
 configured_popup: ?material.Look = null,
 configured_smoke: ?material.Look = null,
+smoke_speed: f32 = 0,
 workspace_smoke: ?material.Look = null,
 popup_backdrop: native.struct_native_backdrop = .{},
 active_material: ?material.Look = null,
@@ -635,6 +636,8 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
     const frame = self.slide.step(self.activeMenu(), self.menuBox(), tip, self.menuBox().width > 0, self.position, ui.anim.nowMs(), delay);
     const menu = frame.box;
     if (self.workspace_smoke != null and !frame.retained) {
+        if (ui.anim.enabled() and !ui.anim.reducedMotion() and !ui.anim.clockOverridden())
+            result.smoke_speed = self.smoke_speed;
         result.smoke_context = self;
         result.paint_smoke = paintSmoke;
     }
@@ -659,7 +662,11 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
 
 fn configureMaterial(self: *Bar, prefs: config.loader.CompositorConfig) void {
     self.configured_material = material.resolveTaskbar(prefs, true);
-    self.configured_smoke = if (prefs.popup_material == .smoke) material.resolve(prefs, true, false) else null;
+    self.configured_smoke = if (prefs.popup_material == .smoke) material.resolve(prefs, true, true) else null;
+    self.smoke_speed = if (self.configured_smoke != null and self.configured_smoke.?.moving)
+        std.math.clamp(prefs.projection_drift_speed, 0.2, 2)
+    else
+        0;
     self.configured_popup = if (prefs.popup_material == .smoke) null else material.resolve(prefs, true, false);
 }
 
@@ -764,6 +771,7 @@ pub const snapshot = bar_inspection.snapshot;
 
 test {
     _ = @import("native_tests.zig");
+    _ = @import("../native_workspace_drift.zig");
 }
 
 test "native taskbar raster frost follows Classic and retires on capability loss" {

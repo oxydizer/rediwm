@@ -190,6 +190,7 @@ pub export fn replace_image(view: *View, image: ?*Image) void {
 
 const State = struct {
     image: u64,
+    smoke_phase: f32 = 0,
     content: c.struct_rediwm_content,
     source: c.struct_surface_layout,
     target: Box,
@@ -202,7 +203,7 @@ const State = struct {
 
     fn current(draw: *const Draw) State {
         const view: *View = draw.view;
-        var state = State{ .image = view.image_serial, .content = view.item.content, .source = draw.source, .target = draw.target, .frame_clip = draw.frame_clip, .backdrop = draw.backdrop, .width = view.item.width, .height = view.item.height };
+        var state = State{ .image = view.image_serial, .smoke_phase = view.smoke_phase, .content = view.item.content, .source = draw.source, .target = draw.target, .frame_clip = draw.frame_clip, .backdrop = draw.backdrop, .width = view.item.width, .height = view.item.height };
         if (view.surface != null) {
             state.color = view.surface.*.color;
             state.matrix = view.surface.*.source_matrix;
@@ -215,7 +216,7 @@ const State = struct {
 
     fn sameLayout(self: *const State, draw: *const Draw) bool {
         const next = current(draw);
-        return self.image != 0 and std.meta.eql(self.target, next.target) and std.meta.eql(self.frame_clip, next.frame_clip) and std.meta.eql(self.backdrop, next.backdrop) and
+        return self.image != 0 and self.smoke_phase == next.smoke_phase and std.meta.eql(self.target, next.target) and std.meta.eql(self.frame_clip, next.frame_clip) and std.meta.eql(self.backdrop, next.backdrop) and
             self.width == next.width and self.height == next.height and
             c.memcmp(&self.source, &next.source, @sizeOf(c.struct_surface_layout)) == 0 and
             self.color.transfer == next.color.transfer and self.color.wide == next.color.wide and

@@ -79,6 +79,8 @@ struct dock_hooks {
 };
 
 struct workspace_smoke {
+  void *context;
+  void (*notify)(void *, bool retire);
   struct scene_view *owner;
   pixman_image_t *controls;
   struct rediwm_ribbon mesh;
@@ -137,6 +139,7 @@ struct server {
   /* Non-owning feedback handle until renderer teardown, even if rendering is disabled. */
   struct dma_formats *dma_feedback;
   struct desktop *desktop;
+  bool smoke_submitted;
   const struct workspace_smoke *workspace_smoke; /* borrowed from the shell */
   struct scene_view *guard_view;
   const struct tab_host *tab_host;
@@ -328,6 +331,7 @@ struct update {
 // Scene leaves may belong to a client or to the compositor itself.
 struct scene_view {
   uint64_t image_serial, compared_serial;
+  float smoke_phase; /* zero absent, otherwise 1 + drift angle */
   struct rediwm_snap changed_pixels;
   // The immediate predecessor had a successful owned GLES upload. Evidence
   // only: this does not grant ownership or authorize mutating that texture.

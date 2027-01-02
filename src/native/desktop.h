@@ -29,6 +29,7 @@ struct panel_box {
   bool repaint_probe; /* input: provenance enabled */
   bool backdrops; /* input: the renderer can blur what is below the menu */
   struct native_backdrop menu_backdrop;
+  float smoke_speed; /* zero keeps static smoke */
   bool workspace_smoke; /* input: Vulkan SDR */
   /* Borrowed only for this panel step, never callable by a client. */
   void *smoke_context;

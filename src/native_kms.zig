@@ -491,6 +491,7 @@ pub const Kms = struct {
         if (self.fd < 0) return;
         const server = self.server;
         server.capture_suspended = true;
+        @import("native_workspace_drift.zig").notify(server, .retire);
         if (server.desktop_input != null) if (server.desktop_input.*.polkit_cancel) |cancel| cancel(server.desktop_input.*.context);
         if (outputs.has_gpu) c.dma_scanout_clear(server);
         server.test_fixture_card = null;
@@ -1089,6 +1090,7 @@ fn disableSeat(session: ?*c.struct_libseat, data: ?*anyopaque) callconv(.c) void
         // probe's poll dispatch. Let the probe detach and unwind first.
         kms.overlay_disable_deferred = true;
         kms.server.capture_suspended = true;
+        @import("native_workspace_drift.zig").notify(kms.server, .retire);
         if (kms.server.desktop_input != null) if (kms.server.desktop_input.*.polkit_cancel) |cancel| cancel(kms.server.desktop_input.*.context);
         return;
     }
