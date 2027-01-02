@@ -251,11 +251,12 @@ const Shell = struct {
             self.releaseControls();
             self.smoke_retired = false;
             const ink = raster orelse Raster{ .width = menu.width, .height = menu.height, .scale = 1 };
-            // Transfers is wider than Volume. Trade height for width
+            // Transfers and Emoji trade height for width
             // within the same second-image pixel budget at 2x.
             const fits = if (raster != null)
                 (menu.width <= 388 and menu.height <= 739 and ink.width <= 776 and ink.height <= 1478) or
-                    (menu.width == 400 and menu.height <= 710 and ink.width <= 800 and ink.height <= 1420)
+                    (menu.width == 400 and menu.height <= 710 and ink.width <= 800 and ink.height <= 1420) or
+                    (menu.width == 520 and menu.height == 550 and ink.width <= 1040 and ink.height <= 1100)
             else
                 menu.width <= 368 and menu.height <= 530;
             if (panel.paint_smoke != null and panel.menu_physical_raster == (raster != null) and fits and

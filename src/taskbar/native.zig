@@ -637,7 +637,7 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
     if (self.dirty) self.arrange();
     self.syncPopup(result.panel_material);
     self.syncSmoke(switch (self.activeMenu()) {
-        .calendar, .transfers => result.single_head_smoke,
+        .calendar, .transfers, .emoji => result.single_head_smoke,
         else => result.workspace_smoke,
     });
     result.* = .{ .x = self.box.x, .y = self.box.y, .width = self.box.width, .height = self.box.height, .work_x = self.work.x, .work_y = self.work.y, .work_width = self.work.width, .work_height = self.work.height, .desktop_gone = gone };
@@ -715,6 +715,7 @@ fn syncSmoke(self: *Bar, available: bool) void {
     const wanted = if (available and !self.capturing and !self.picker.retiring and
         (menu == .workspace_menu or menu == .battery or menu == .volume or
         (menu == .calendar and self.calendar.supportsSmoke()) or
+        (menu == .emoji and self.emoji.supportsSmoke()) or
         (menu == .transfers and self.transfer_model != null and self.transfers.supportsSmoke(self.transfer_model.?, self.transfer_epoch)))) self.configured_smoke else null;
     const owner = if (wanted != null) menu else Menu.none;
     const box = if (wanted != null) self.menuBox() else Box{};
@@ -739,22 +740,24 @@ fn paintSmokeRaster(context: ?*anyopaque, pixels: [*c]u32, raw: ?*anyopaque, wid
     const kind = self.activeMenu();
     if (kind != self.smoke_owner or self.capturing or self.picker.retiring or
         !std.meta.eql(self.menuBox(), self.smoke_box)) return false;
-    if (kind != .volume and kind != .calendar and kind != .transfers and (width != self.smoke_box.width or height != self.smoke_box.height or density != 1)) return false;
+    if (kind != .volume and kind != .calendar and kind != .transfers and kind != .emoji and (width != self.smoke_box.width or height != self.smoke_box.height or density != 1)) return false;
     const raster = @import("../shell_surface_geometry.zig").Raster.atDensity(width, height, density) orelse return false;
     const factor = switch (kind) {
         .volume => self.volume.factor * density,
         .calendar => self.calendar.factor * density,
         .transfers => self.transfers.factor * density,
+        .emoji => if (self.emoji.supportsSmoke()) density else return false,
         .workspace_menu => self.workspace_menu.factor,
         .battery => self.battery.factor,
         else => return false,
     };
     const palette = ui.theme.shellPalette();
-    const fill = palette.popup_bg orelse palette.window_bg;
+    const fill = if (kind == .emoji) self.emoji.root.?.kind.rect.color else palette.popup_bg orelse palette.window_bg;
+    const radius = if (kind == .emoji) self.emoji.root.?.kind.rect.radius else palette.popup_radius;
     const smoke = @import("../effects/laser.zig").coreColor(palette.accent[0..3].*);
     const w: f32 = @floatFromInt(width);
     const h: f32 = @floatFromInt(height);
-    const g = material.geometry(.{ .x = 0, .y = 0, .w = w, .h = h }, palette.popup_radius * factor, look, fill[0..3].*, smoke, 0, 1) orelse return false;
+    const g = material.geometry(.{ .x = 0, .y = 0, .w = w, .h = h }, radius * factor, look, fill[0..3].*, smoke, 0, 1) orelse return false;
     mesh.* = g.mesh;
     // Geometry.enclose adds a one-pixel fringe. Map back to the body before
     // applying the head's actual (independently rounded) physical extent.
@@ -762,6 +765,7 @@ fn paintSmokeRaster(context: ?*anyopaque, pixels: [*c]u32, raw: ?*anyopaque, wid
         v[0] = std.math.clamp((v[0] * @as(f32, @floatFromInt(g.width)) + @as(f32, @floatFromInt(g.x))) / w, 0, 1);
         v[1] = std.math.clamp((v[1] * @as(f32, @floatFromInt(g.height)) + @as(f32, @floatFromInt(g.y))) / h, 0, 1);
     }
+    if (kind == .emoji) return self.emoji.paintControls(pixels, raster);
     if (kind == .volume) return self.volume.paintControls(pixels, raster);
     if (kind == .calendar) return self.calendar.paintControls(pixels, raster);
     if (kind == .transfers) return self.transfers.paintControls(self.transfer_model orelse return false, self.transfer_epoch, pixels, raster);
@@ -1097,4 +1101,59 @@ test "native taskbar raster transfers smoke keeps logical hits and requires curr
     try t.expect(!paintSmokeRaster(&bar, pixels.ptr, &mesh, 500, height, 1.25));
     bar.syncSmoke(true);
     try t.expect(!bar.menuPhysicalRaster() and bar.menuPaint(pixels.ptr));
+}
+
+test "native taskbar raster emoji smoke preserves search at 125 percent and rejects stale ink" {
+    const t = std.testing;
+    ui.anim.setNowMs(1000);
+    defer ui.anim.setNowMs(null);
+    var bar: Bar = .{};
+    defer bar.deinit();
+    bar.configureMaterial(.{ .popup_material_enabled = true, .popup_material = .smoke, .popup_material_intensity = 0.5 });
+    const popup = &bar.emoji;
+    const output = Box{ .x = 17, .y = 25, .width = 820, .height = 640 };
+    popup.show();
+    popup.layout(output);
+    popup.key(@import("c_gfx").XKB_KEY_g, "grinning face", false, false);
+    popup.layout(output);
+    try t.expect(popup.dispatch.setPreedit("x", 1));
+    bar.syncSmoke(true);
+    try t.expect(bar.smoke_owner == .emoji);
+    const size = 650 * 688;
+    const pixels = try t.allocator.alloc(u32, size + 1);
+    defer t.allocator.free(pixels);
+    pixels[size] = 0x12345678;
+    try t.expect(bar.menuPaintPhysical(pixels.ptr, 650, 688, 1.25));
+    const focus = popup.dispatch.focused orelse return error.TestUnexpectedResult;
+    const epoch = popup.ime_epoch;
+    const caret = popup.dispatch.caret.place;
+    const selected = popup.emoji_picker.selected;
+    var mesh: @import("../effects/ribbon.zig").Mesh = .{};
+    try t.expect(!paintSmokeRaster(&bar, pixels.ptr, &mesh, 650, 687, 1.25));
+    try t.expect(paintSmokeRaster(&bar, pixels.ptr, &mesh, 650, 688, 1.25));
+    try t.expect(mesh.edge == 5 and mesh.count >= 4 and pixels[size] == 0x12345678);
+    var clear: usize = 0;
+    for (pixels[0..size]) |pixel| {
+        if (pixel == 0) clear += 1;
+    }
+    try t.expect(clear > size / 20 and clear < size);
+    try t.expectEqual(@as(f32, 1.25), popup.root.?.measured_scale);
+    try t.expect(popup.dispatch.focused == focus and popup.ime_epoch == epoch);
+    try t.expectEqualDeep(caret, popup.dispatch.caret.place);
+    try t.expectEqualStrings("x", popup.dispatch.preedit.text());
+    try t.expectEqualStrings("grinning face", popup.emoji_picker.text());
+    try t.expectEqual(selected, popup.emoji_picker.selected);
+    popup.box.x += 1;
+    try t.expect(!paintSmokeRaster(&bar, pixels.ptr, &mesh, 650, 688, 1.25));
+    popup.box.x -= 1;
+    bar.capturing = true;
+    try t.expect(!paintSmokeRaster(&bar, pixels.ptr, &mesh, 650, 688, 1.25));
+    bar.capturing = false;
+    popup.dismiss();
+    popup.show();
+    popup.layout(output);
+    try t.expect(!paintSmokeRaster(&bar, pixels.ptr, &mesh, 650, 688, 1.25));
+    popup.layout(.{ .width = 400, .height = 480 });
+    bar.syncSmoke(true);
+    try t.expect(bar.smoke_owner == .none and bar.menuPhysicalRaster());
 }
