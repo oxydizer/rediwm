@@ -416,8 +416,34 @@ def check_state(clint):
     assert state["workspaces"]["active"] and state["temporary_mode"] is None
 
 
+def check_native_rendering_status(clint, ui):
+    """Clint's launcher owns renderer selection; the actual renderer is read-only."""
+    state = clint.state()
+    assert state["renderer_launcher_controlled"] is True, state
+    assert state.get("diagnostics") is None, "ordinary state must not request diagnostics"
+    before = clint.config.read_bytes()
+    if ui.find("renderer_gles2", "radio") is None:
+        ui.click("display_advanced")
+    wait(lambda: (ui.find("renderer_gles2", "radio") or {}).get("is_disabled") and ui.settled(), "launcher-controlled rendering controls")
+    choices = {name: ui.widget("renderer_" + name, "radio") for name in ("auto", "vulkan", "gles2")}
+    assert all(row["is_disabled"] for row in choices.values()), choices
+    assert choices["gles2"]["selected"] and not choices["vulkan"]["selected"] and not choices["auto"]["selected"], choices
+    labels = [widget.get("label") for widget in ui.tree()["widgets"]]
+    assert "The native session launcher selects the renderer." in labels, labels
+    assert "Vulkan has not been tested in this session." in labels, labels
+    assert "Not available on this system" not in labels, labels
+    ui.click("renderer_vulkan", "radio")
+    wait(ui.settled, "read-only rendering controls remain settled")
+    assert ui.widget("renderer_gles2", "radio")["selected"]
+    assert clint.config.read_bytes() == before, "native renderer click wrote a Classic setting"
+    ui.click("display_advanced")
+    wait(lambda: ui.find("renderer_gles2", "radio") is None and ui.settled(), "rendering disclosure closed")
+    print("PASS: native renderer status is current and read-only")
+
+
 def check_displays(clint, ui, displays):
     """Mode, scale and position, chosen in Settings: hardware first, then the file."""
+    check_native_rendering_status(clint, ui)
     enabled = displays.count("enabled")
     ui.choose("scale", "125%")
     wait(lambda: clint.saved_output("NATIVE-1").get("scale") == 1.25, "scale saved")

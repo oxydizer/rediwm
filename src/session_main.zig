@@ -43,23 +43,28 @@ pub fn main(init: std.process.Init) !u8 {
     defer arena_state.deinit();
     const arena = arena_state.allocator();
 
+    var try_vulkan = false;
     if (native) {
         const args = init.minimal.args.vector;
         const available = @import("session_options");
-        const choice = native_launch.parse(args[1..], available.kms, available.xwayland, environ.getPosix("WAYLAND_SOCKET") != null) catch |err| {
+        try_vulkan = args.len > 1 and std.mem.eql(u8, std.mem.span(args[1]), "--vulkan");
+        if (try_vulkan and (!available.gles_default or !available.kms)) return 2;
+        const choice = native_launch.parse(if (try_vulkan) args[2..] else args[1..], available.kms, available.xwayland, environ.getPosix("WAYLAND_SOCKET") != null) catch |err| {
             sys.diagnostic("invalid native session target: {t}", .{err});
             sys.diagnostic("usage: rediwm-native-session {s}PARENT{s} (unset WAYLAND_SOCKET)", .{
                 if (available.xwayland) "[--xwayland | --xwayland-gl] " else "",
                 if (available.kms) " | --seat-card /dev/dri/cardN" else "",
             });
+            if (available.gles_default and available.kms) sys.diagnostic("prefix the physical target with --vulkan to try the installed Vulkan sibling", .{});
             return 2;
         };
         try native_launch.apply(choice, &env);
         // A nested comparison session never claims a login or publishes
         // activation state, even when launched from a verified login.
         if (choice.target.nestedSession()) {
+            if (try_vulkan) return 2;
             _ = env.swapRemove("REDIWM_VAULT_LOGIN_RENDEZVOUS");
-            return launch(init.io, arena, &env, null);
+            return launch(init.io, arena, &env, null, false);
         }
         // Physical selection is explicit. Verification and publication below
         // still use the same login-manager checks as the regular supervisor.
@@ -91,10 +96,10 @@ pub fn main(init: std.process.Init) !u8 {
     };
 
     if (lease == null) _ = env.swapRemove("REDIWM_VAULT_LOGIN_RENDEZVOUS");
-    return launch(init.io, arena, &env, if (lease) |*held| held else null);
+    return launch(init.io, arena, &env, if (lease) |*held| held else null, try_vulkan);
 }
 
-fn launch(io: std.Io, arena: std.mem.Allocator, env: *std.process.Environ.Map, lease: ?*Publication) !u8 {
+fn launch(io: std.Io, arena: std.mem.Allocator, env: *std.process.Environ.Map, lease: ?*Publication, try_vulkan: bool) !u8 {
     const exe_dir = try std.process.executableDirPathAlloc(io, arena);
     const compositor = try std.fs.path.joinZ(arena, &.{ exe_dir, if (native) "rediwm-native-desktop" else "rediwm" });
     try env.put("PATH", try std.fmt.allocPrint(arena, "{s}:{s}", .{ exe_dir, env.get("PATH") orelse "/usr/bin:/bin" }));
@@ -123,6 +128,7 @@ fn launch(io: std.Io, arena: std.mem.Allocator, env: *std.process.Environ.Map, l
     return supervisor.supervise(Publication, .{
         .allocator = allocator,
         .compositor = compositor,
+        .vulkan_sibling = if (try_vulkan) try std.fs.path.joinZ(arena, &.{ exe_dir, "rediwm-native-desktop-vulkan" }) else null,
         .env = env,
         .log_fd = log_fd,
         .publication = lease,

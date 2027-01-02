@@ -11730,6 +11730,10 @@ msgstr ""
 msgid "The name cannot hold quotes or backslashes"
 msgstr ""
 
+#: src/control_center/sections/display_rendering.zig
+msgid "The native session launcher selects the renderer."
+msgstr ""
+
 #: src/printing/ladder.zig
 msgid "The network printer did not answer."
 msgstr ""
@@ -12868,6 +12872,10 @@ msgstr ""
 
 #: src/control_center/sections/display_rendering.zig
 msgid "Vulkan didn't start, so OpenGL ES 2.0 is in use."
+msgstr ""
+
+#: src/control_center/sections/display_rendering.zig
+msgid "Vulkan has not been tested in this session."
 msgstr ""
 
 #: src/flow/editor.zig

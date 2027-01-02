@@ -68,6 +68,17 @@ pub fn startupReached(context: ?*anyopaque, step: native.enum_startup_step) call
     from(context).startup.reached(@fromBackingInt(step));
 }
 
+// Only installed by the separately built Vulkan sibling, after KMS
+// confirms GPU-backed initial modesets on every active head.
+pub fn vulkanStarted(context: ?*anyopaque, success: bool) callconv(.c) void {
+    if (!success) return session_activation.reportRendererLost(from(context).env);
+    session_activation.reportRenderer(from(context).env, true);
+}
+
+pub fn vulkanWait(context: ?*anyopaque, pending: bool) callconv(.c) void {
+    session_activation.reportFrameWait(from(context).env, pending);
+}
+
 pub fn sessionReady(context: ?*anyopaque) callconv(.c) bool {
     const self = from(context);
     var map = self.app.?.worker.cloneChildEnv() catch return false;

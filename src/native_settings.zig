@@ -208,9 +208,13 @@ fn state(context: *anyopaque, a: A) !settings.State {
     const input = if (self.preferences) |*prefs| prefs.input else defaults;
     var result: settings.State = .{
         .renderer = if (@import("native_options").vulkan) .vulkan else .gles2,
+        // The running Vulkan sibling is positive availability evidence. GLES
+        // cannot establish the sibling's hardware support without launching it.
+        .vulkan_available = @import("native_options").vulkan,
         .diagnostics = .{ .backend = "native", .renderer = @import("native_options").renderer_name },
         // The build decides here, not the saved setting.
         .renderer_forced = true,
+        .renderer_launcher_controlled = true,
         .key_repeat_delay = @intCast(@min(input.key_repeat_delay, std.math.maxInt(i32))),
         .key_repeat_rate = @intCast(@min(input.key_repeat_rate, std.math.maxInt(i32))),
         .cursor_theme = @import("native_session.zig").cursorSelection(self.env, if (self.preferences) |*prefs| prefs else null).name,

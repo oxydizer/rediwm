@@ -34,6 +34,7 @@ test {
     _ = @import("control_center/search_index.zig");
     _ = @import("control_center/sections/shortcut_catalog.zig");
     _ = @import("control_center/sections/shortcut_filter.zig");
+    _ = @import("control_center/sections/rendering_policy.zig");
     _ = @import("screenshot/toolbar.zig");
     _ = @import("auto_layout.zig");
     _ = @import("scroll_layout.zig");

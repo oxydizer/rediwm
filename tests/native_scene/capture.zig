@@ -528,6 +528,11 @@ test "successive output capture frames overwrite staging and retain presentation
         } else {
             try expect(!c.desktop_capturing(&server));
             for (shm[0].pixels) |byte| try std.testing.expectEqual(@as(u8, 0), byte);
+            // A late flip after unlock must not revive the cancelled ticket.
+            server.locker = null;
+            fill(server.output, 100);
+            c.capture_presented(&server, staged, 0, 0, 1);
+            for (shm[0].pixels) |byte| try std.testing.expectEqual(@as(u8, 0), byte);
         }
         trace.wl_resource_destroy(&frame_resource.resource);
     }
