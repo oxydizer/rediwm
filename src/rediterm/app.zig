@@ -251,6 +251,7 @@ pub const App = struct {
     }
 
     pub fn viewChanged(self: *App) void {
+        self.find_scratch.history.reset();
         menus.dismiss(self);
         self.wheel = 0;
         self.find_span = null;

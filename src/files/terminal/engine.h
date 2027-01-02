@@ -114,6 +114,8 @@ bool ft_wrapped_at(FT *t, int64_t line);
 const char *ft_link_at(FT *t, int64_t line, int col);
 bool ft_wrapped(FT *t, int row);
 int ft_history(const FT *t);
+/* Absolute history rows are immutable between revisions until evicted. */
+uint64_t ft_history_revision(const FT *t);
 size_t ft_history_bytes(const FT *t);
 int ft_offset(const FT *t);
 void ft_scroll(FT *t, int lines);
