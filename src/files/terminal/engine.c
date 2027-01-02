@@ -633,6 +633,7 @@ bool ft_paste(FT *t, const char *bytes, size_t len) {
      * paste or inject terminal replies. Keep tabs and convert LF to CR. */
     for (size_t i=0;i<len;i++) {
         unsigned char ch=(unsigned char)bytes[i];
+        if (ch=='\n' && i && bytes[i-1]=='\r') continue;
         if (ch=='\n') ch='\r';
         if ((ch>=32 && ch!=127) || ch=='\r' || ch=='\t') (void)enqueue(t,(char *)&ch,1);
     }
