@@ -214,6 +214,7 @@ pub fn cursorThemeName(server: *const Host) []const u8 {
 }
 
 pub fn hyprcursorThemeName(server: *const Host) []const u8 {
+    if (!server.state.hyprcursor_available) return "";
     return if (server.link.connected()) server.state.hyprcursor_theme else server.config.input.hyprcursor_theme;
 }
 

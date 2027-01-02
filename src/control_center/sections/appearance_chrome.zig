@@ -386,22 +386,24 @@ pub fn onReducedMotionChanged(owner: ?*anyopaque, _: usize, index: usize) void {
 
 /// Choose a family, or a concrete third-party theme. Preserve the current
 /// appearance and handedness where the new family has that variant.
-pub fn onCursorThemePicked(owner: ?*anyopaque, _: usize, index: usize) void {
+pub fn onCursorThemePicked(owner: ?*anyopaque, control_id: usize, index: usize) void {
     const self = section(owner);
-    const options = self.cursor_options orelse return;
-    const themes = self.cursor_themes orelse return;
+    const picker = self.cursor_picker.current(self.cc.server.state.hyprcursor_available, control_id) orelse return self.cc.refresh();
+    const options = picker.options;
+    const themes = picker.themes;
     if (index >= options.len) return;
     const current = cursor_theme.choiceFor(self.cc.server.cursorThemeName(), self.cc.server.hyprcursorThemeName());
     const picked: cursor_theme.Choice = switch (options[index]) {
         .concrete => |choice| choice,
         .family => |family| cursor_theme.choiceForFamily(themes, family, cursor_theme.variantFor(current.id)) orelse return,
     };
-    applyCursorChoice(self, picked);
+    applyCursorChoice(self, themes, picked);
 }
 
-pub fn onCursorAppearanceChanged(owner: ?*anyopaque, _: usize, index: usize) void {
+pub fn onCursorAppearanceChanged(owner: ?*anyopaque, control_id: usize, index: usize) void {
     const self = section(owner);
-    const themes = self.cursor_themes orelse return;
+    const picker = self.cursor_picker.current(self.cc.server.state.hyprcursor_available, control_id) orelse return self.cc.refresh();
+    const themes = picker.themes;
     const appearance = std.enums.fromInt(cursor_theme.Appearance, index) orelse return;
     const current = cursor_theme.choiceFor(self.cc.server.cursorThemeName(), self.cc.server.hyprcursorThemeName());
     const variant = cursor_theme.variantFor(current.id) orelse return;
@@ -411,12 +413,13 @@ pub fn onCursorAppearanceChanged(owner: ?*anyopaque, _: usize, index: usize) voi
         self.cc.refresh();
         return;
     };
-    applyCursorChoice(self, picked);
+    applyCursorChoice(self, themes, picked);
 }
 
-pub fn onCursorHandChanged(owner: ?*anyopaque, _: usize, index: usize) void {
+pub fn onCursorHandChanged(owner: ?*anyopaque, control_id: usize, index: usize) void {
     const self = section(owner);
-    const themes = self.cursor_themes orelse return;
+    const picker = self.cursor_picker.current(self.cc.server.state.hyprcursor_available, control_id) orelse return self.cc.refresh();
+    const themes = picker.themes;
     const hand = std.enums.fromInt(cursor_theme.Hand, index) orelse return;
     const current = cursor_theme.choiceFor(self.cc.server.cursorThemeName(), self.cc.server.hyprcursorThemeName());
     const variant = cursor_theme.variantFor(current.id) orelse return;
@@ -426,15 +429,17 @@ pub fn onCursorHandChanged(owner: ?*anyopaque, _: usize, index: usize) void {
         self.cc.refresh();
         return;
     };
-    applyCursorChoice(self, picked);
+    applyCursorChoice(self, themes, picked);
 }
 
 /// The compositor loads the choice first and keeps its own when that fails, so
 /// a broken theme is never saved. With a matching Xcursor companion, both names
 /// are saved at once.
-fn applyCursorChoice(self: *@import("appearance.zig").Section, picked: cursor_theme.Choice) void {
+fn applyCursorChoice(self: *@import("appearance.zig").Section, themes: []const cursor_theme.Theme, picked: cursor_theme.Choice) void {
     const server = self.cc.server;
-    const themes = self.cursor_themes orelse return;
+    const available = server.state.hyprcursor_available;
+    if (picked.format == .hyprcursor and !available) return self.cc.refresh();
+    if (cursor_theme.indexOf(themes, picked) == null) return self.cc.refresh();
     const current = cursor_theme.choiceFor(server.cursorThemeName(), server.hyprcursorThemeName());
     const same = picked.format == current.format and std.mem.eql(u8, picked.id, current.id);
     if (same and !self.cursor_save_pending) return;

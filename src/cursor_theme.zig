@@ -147,6 +147,40 @@ pub const PickerOption = union(enum) {
     }
 };
 
+/// Keep both views in the section arena. A capability change can arrive
+/// while an old selector still borrows its labels and indices.
+pub const PickerCache = struct {
+    pub const View = struct {
+        themes: []const Theme = &.{},
+        options: []const PickerOption = &.{},
+    };
+    views: [2]?View = .{ null, null },
+
+    pub fn get(self: *PickerCache, arena: std.mem.Allocator, installed: []const Theme, available: bool) !View {
+        const slot = &self.views[@intFromBool(available)];
+        if (slot.*) |cached| return cached;
+        var themes = installed;
+        if (!available) {
+            const filtered = try arena.alloc(Theme, installed.len);
+            var count: usize = 0;
+            for (installed) |item| {
+                if (item.format == .hyprcursor) continue;
+                filtered[count] = item;
+                count += 1;
+            }
+            themes = filtered[0..count];
+        }
+        const view = View{ .themes = themes, .options = try pickerOptions(arena, themes) };
+        slot.* = view;
+        return view;
+    }
+
+    pub fn current(self: *const PickerCache, available: bool, control_id: usize) ?View {
+        if (control_id != @intFromBool(available)) return null;
+        return self.views[control_id];
+    }
+};
+
 pub fn pickerOptions(arena: std.mem.Allocator, themes: []const Theme) ![]PickerOption {
     var options: std.ArrayList(PickerOption) = .empty;
     errdefer options.deinit(arena);
@@ -452,4 +486,44 @@ test "approved inverted dark-left theme wins over the original artwork" {
     const chosen = choiceForVariant(&themes, wanted) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqualStrings("phinger-neumorph-dark-left-inverted-hybrid", chosen.id);
     try std.testing.expectEqual(Format.xcursor, chosen.format);
+}
+
+test "native settings cursor picker switches capability without reusing stale options" {
+    const t = std.testing;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const light = "phinger-cursors-neumorph-light";
+    const installed = [_]Theme{
+        .{ .id = "Adwaita", .label = "Adwaita" },
+        .{ .id = light, .label = "Light X" },
+        .{ .id = light, .label = "Light H", .format = .hyprcursor },
+        .{ .id = "phinger-cursors-neumorph-dark", .label = "Dark H", .format = .hyprcursor },
+        .{ .id = "phinger-cursors-neumorph-light-left", .label = "Left H", .format = .hyprcursor },
+        .{ .id = "other", .label = "Other H", .format = .hyprcursor },
+    };
+    const preferred = variantFor("Adwaita");
+    var cache: PickerCache = .{};
+    const full = try cache.get(a, &installed, true);
+    const hypr = choiceForFamily(full.themes, .neumorph, preferred).?;
+    try t.expect(hypr.format == .hyprcursor and std.mem.eql(u8, light, hypr.id));
+    try t.expect(indexOf(full.themes, .{ .id = hypr.id, .format = .xcursor }) != null);
+    try t.expectEqual(@as(usize, 3), full.options.len);
+    const nested = try cache.get(a, &installed, false);
+    try t.expect(cache.current(false, 1) == null and cache.current(true, 0) == null);
+    try t.expectEqual(@as(usize, 2), nested.options.len);
+    const companion = choiceForFamily(nested.themes, .neumorph, preferred).?;
+    try t.expect(companion.format == .xcursor and std.mem.eql(u8, light, companion.id));
+    try t.expectEqual(@as(?usize, 1), pickerIndex(nested.options, companion));
+    try t.expect(pickerIndex(nested.options, .{ .id = "other", .format = .hyprcursor }) == null);
+    for (installed[3..5]) |item| {
+        const variant = variantFor(item.id).?;
+        try t.expect(choiceForVariant(full.themes, variant).?.format == .hyprcursor);
+        try t.expect(choiceForVariant(nested.themes, variant) == null);
+    }
+    const restored = try cache.get(a, &installed, true);
+    try t.expect(restored.options.ptr == full.options.ptr);
+    var only_hypr: PickerCache = .{};
+    const none = try only_hypr.get(a, installed[2..], false);
+    try t.expect(none.options.len == 0 and choiceForFamily(none.themes, .neumorph, preferred) == null);
 }

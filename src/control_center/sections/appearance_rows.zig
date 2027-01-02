@@ -385,11 +385,13 @@ pub fn buildFontRows(out: *Section, arena: std.mem.Allocator, tokens: theme.Them
     if (out.cursor_themes == null) {
         out.cursor_themes = cursor_theme.list(out.font_arena.allocator(), out.cc.server.io) catch null;
     }
-    const cursor_themes = out.cursor_themes orelse &.{};
-    if (out.cursor_options == null) {
-        out.cursor_options = cursor_theme.pickerOptions(out.font_arena.allocator(), cursor_themes) catch null;
-    }
-    const cursor_options = out.cursor_options orelse &.{};
+    const hypr = out.cc.server.state.hyprcursor_available;
+    const picker: cursor_theme.PickerCache.View = if (out.cursor_themes) |installed|
+        out.cursor_picker.get(out.font_arena.allocator(), installed, hypr) catch .{}
+    else
+        .{};
+    const cursor_themes = picker.themes;
+    const cursor_options = picker.options;
     var cursor_labels: [][]const u8 = &.{};
     if (arena.alloc([]const u8, cursor_options.len)) |labels| {
         for (cursor_options, labels) |option, *label| label.* = option.label(cursor_themes);
@@ -408,6 +410,7 @@ pub fn buildFontRows(out: *Section, arena: std.mem.Allocator, tokens: theme.Them
                 // A save failure is retried by selecting the same family again.
                 .notify_on_reselect = true,
                 .owner = out,
+                .id = @intFromBool(hypr),
                 .on_change = &onCursorThemePicked,
             } },
             .width = .{ .percent = 1 },
@@ -435,6 +438,7 @@ pub fn buildFontRows(out: *Section, arena: std.mem.Allocator, tokens: theme.Them
                 .labels = panel.translatedLabels(&.{ i18n.msg("Light"), i18n.msg("Dark") }),
                 .selected = @intFromEnum(active_variant.?.appearance),
                 .owner = out,
+                .id = @intFromBool(hypr),
                 .on_change = &onCursorAppearanceChanged,
             } },
             .width = .{ .fixed = segmented_width },
@@ -451,6 +455,7 @@ pub fn buildFontRows(out: *Section, arena: std.mem.Allocator, tokens: theme.Them
                 .labels = panel.translatedLabels(&.{ i18n.msg("Right"), i18n.msg("Left") }),
                 .selected = @intFromEnum(active_variant.?.hand),
                 .owner = out,
+                .id = @intFromBool(hypr),
                 .on_change = &onCursorHandChanged,
             } },
             .width = .{ .fixed = segmented_width },

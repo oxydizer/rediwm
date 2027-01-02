@@ -219,6 +219,7 @@ fn state(context: *anyopaque, a: A) !settings.State {
         .key_repeat_rate = @intCast(@min(input.key_repeat_rate, std.math.maxInt(i32))),
         .cursor_theme = @import("native_session.zig").cursorSelection(self.env, if (self.preferences) |*prefs| prefs else null).name,
         .hyprcursor_theme = @import("native_cursor_theme.zig").activeId(self),
+        .hyprcursor_available = self.managed_seat,
         .active_layout = self.sources.group orelse 0,
         .radios_before = self.radios_before,
         .bass = bassState(self),

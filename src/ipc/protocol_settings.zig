@@ -194,6 +194,8 @@ pub const State = struct {
     key_repeat_rate: i32 = 0,
     cursor_theme: []const u8 = "",
     hyprcursor_theme: []const u8 = "",
+    /// Compositor-owned cursor support. Older peers may omit this field.
+    hyprcursor_available: bool = false,
     active_layout: u32 = 0,
     workspaces: Workspaces = .{},
     /// The desktop mode in effect while it is not the saved one.

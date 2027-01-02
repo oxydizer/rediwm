@@ -226,7 +226,7 @@ pub const Section = struct {
     font_families: ?[][]const u8 = null,
     /// Installed cursor themes, scanned once per section like the fonts.
     cursor_themes: ?[]cursor_theme.Theme = null,
-    cursor_options: ?[]cursor_theme.PickerOption = null,
+    cursor_picker: cursor_theme.PickerCache = .{},
     cursor_row_children: [2]Widget = undefined,
     cursor_appearance_children: [2]Widget = undefined,
     cursor_hand_children: [2]Widget = undefined,

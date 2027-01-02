@@ -71,6 +71,7 @@ pub fn state(server: *Server, a: A, include_diagnostics: bool) !protocol.Respons
         .key_repeat_rate = @intCast(@min(server.config.input.key_repeat_rate, std.math.maxInt(i32))),
         .cursor_theme = server.input.cursorThemeName(),
         .hyprcursor_theme = server.input.hyprcursorThemeName(),
+        .hyprcursor_available = !server.greeter_mode,
         .active_layout = if (server.input_sources) |sources| sources.active_group else 0,
         .panorama = server.world.panorama.requested(),
         .brightness = server.brightness.level,
