@@ -346,6 +346,19 @@ fn take(self: *App, i: usize) Tab {
     return tab;
 }
 
+pub fn pasteFailed(self: *App, primary: bool) void {
+    const target = if (primary) &self.primary_paste_tab else &self.paste_tab;
+    defer target.* = null;
+    const tab = self.inputTab() orelse return;
+    if (tab.id == target.*) warnPaste(self, @import("i18n").tr("Clipboard transfer failed or exceeded 1 MiB"));
+}
+
+pub fn warnPaste(self: *App, text: []const u8) void {
+    self.paste_notice = text;
+    self.paste_deadline = nowMs() + 2500;
+    self.dirty = true;
+}
+
 pub fn pollFds(self: *App, fds: []c.struct_pollfd) usize {
     fds[0] = .{ .fd = self.children.fd, .events = c.POLLIN };
     var count: usize = 1;
@@ -367,6 +380,11 @@ pub fn pollReady(self: *App, fds: []const c.struct_pollfd) void {
     if (fds[0].revents != 0) while (self.children.next() != null) {};
     const now = nowMs();
     self.reportTerminalFocus();
+    if (self.paste_deadline) |at| if (now >= at) {
+        self.paste_deadline = null;
+        self.paste_notice = null;
+        self.dirty = true;
+    };
     @import("find.zig").stepTrace(self, now);
     // Wayland may add or move tabs after pollFds. Each session keeps its
     // descriptor offset, and all removals wait until after readiness is read.
@@ -416,6 +434,7 @@ pub fn pollReady(self: *App, fds: []const c.struct_pollfd) void {
 
 pub fn timeoutMs(self: *App, now: i64) ?i64 {
     var next = self.selection_drag.deadline;
+    if (self.paste_deadline) |at| next = @min(next orelse at, at);
     if (self.current()) |tab| if (tab.session) |session| {
         const deadline = tc.ft_sync_deadline(session);
         if (deadline != 0) next = @min(next orelse deadline, deadline);

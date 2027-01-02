@@ -254,6 +254,18 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     const run_ime_adapter_tests = b.addRunArtifact(ime_adapter_tests);
     test_step.dependOn(&run_ime_adapter_tests.step);
     b.step("test-app-kit-ime", "Test shared IME batch delivery and cursor boundaries").dependOn(&run_ime_adapter_tests.step);
+    const clipboard_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/app_kit/window_clipboard_tests.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    }) });
+    clipboard_tests.root_module.addImport("wayland", wayland);
+    clipboard_tests.root_module.addImport("ui", ui_mod);
+    clipboard_tests.root_module.addImport("c_gfx", ctx.c.gfx);
+    const run_clipboard_tests = b.addRunArtifact(clipboard_tests);
+    test_step.dependOn(&run_clipboard_tests.step);
+    b.step("test-app-kit-clipboard", "Test clipboard and primary paste completion").dependOn(&run_clipboard_tests.step);
     const shared_ui_tests = b.addTest(.{ .root_module = ui_mod });
     const glyph_blend_tests = b.addTest(.{ .root_module = ui_mod, .filters = &.{"clipped glyph groups"} });
     const run_glyph_blend_tests = b.addSystemCommand(&.{"env"});

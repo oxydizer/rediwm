@@ -43,6 +43,9 @@
 //!   pasteText(*App, []const u8) for a plain-text clipboard, with fields
 //!   clipboard_revision: u64 (bump it to publish clipboardText(*App) []const u8)
 //!   and paste_requested: bool (set it to get the selection in pasteText);
+//!   optional pasteFailed(*App, primary: bool) for failed text transfers, including timeouts and oversized pastes;
+//!   wantsImage(*App) bool and pasteImage(*App, mime, bytes) opt into
+//!   bounded PNG, JPEG or WebP pastes. Empty bytes signal a failed paste;
 //!   primarySelectionText(*App, Allocator) ![]u8 and pastePrimary(*App, []const u8)
 //!   for primary selection. Pointer handlers set primary_copy_requested or
 //!   primary_paste_requested to publish or paste with that input event;
@@ -187,6 +190,7 @@ pub fn Host(comptime App: type) type {
         frame_callback: ?*wl.Callback = null,
 
         pub const has_clipboard = @hasDecl(App, "pasteText");
+        pub const has_images = @hasDecl(App, "wantsImage") and @hasDecl(App, "pasteImage");
         pub const has_bell = @hasDecl(App, "takeBell");
         pub const has_file_drop = @hasDecl(App, "fileDropTarget") and @hasDecl(App, "receiveFileDrop");
         pub const has_primary = @hasDecl(App, "primarySelectionText");
@@ -549,22 +553,19 @@ pub fn Host(comptime App: type) type {
         pub const render = render_group.render;
         pub const renderTitlebar = render_group.renderTitlebar;
 
+        const selection_group = clipboard.Host(Client);
+        const fileDropTarget = selection_group.fileDropTarget;
+        const receiveFileDrop = selection_group.receiveFileDrop;
+        pub const syncClipboard = selection_group.syncClipboard;
+        const syncPrimary = selection_group.syncPrimary;
+        pub const cancelPrimaryPaste = selection_group.cancelPrimaryPaste;
+
         fn setCursor(self: *Client, name: [*:0]const u8) void {
             if (!self.inside) return;
             if (self.pointer) |pointer| self.cursor.show(pointer, name);
         }
 
         /// Resends the App's title when it changed; a drawn titlebar repaints.
-        fn fileDropTarget(owner: *anyopaque, x: f64, y: f64) ?u64 {
-            const self: *Client = @ptrCast(@alignCast(owner));
-            return self.app.fileDropTarget(x, y - @as(f64, @floatFromInt(self.titlebarHeight())));
-        }
-
-        fn receiveFileDrop(owner: *anyopaque, token: u64, bytes: []const u8) bool {
-            const self: *Client = @ptrCast(@alignCast(owner));
-            return self.app.receiveFileDrop(token, bytes);
-        }
-
         pub fn syncTitle(self: *Client) void {
             const title = std.mem.span(self.app.getTitle());
             if (self.title) |old| if (std.mem.eql(u8, old, title)) return;
@@ -573,44 +574,6 @@ pub fn Host(comptime App: type) type {
             self.title = copy;
             self.xdg_toplevel.setTitle(copy);
             if (self.wantsCsd()) self.invalidateTitlebar();
-        }
-
-        /// Publishes a bumped clipboard revision and starts a requested paste.
-        pub fn syncClipboard(self: *Client) void {
-            if (!has_clipboard) return;
-            if (self.app.clipboard_revision != self.clipboard_revision) {
-                self.clipboard_revision = self.app.clipboard_revision;
-                self.selections.clipboard.publish(self.app.clipboardText(), self.input_serial) catch {};
-            }
-            if (self.app.paste_requested) {
-                self.app.paste_requested = false;
-                self.selections.paste_target = self;
-                if (self.selections.clipboard.paste() catch null) |own| self.app.pasteText(own);
-            }
-        }
-
-        fn syncPrimary(self: *Client) void {
-            if (self.app.primary_copy_requested) {
-                self.app.primary_copy_requested = false;
-                if (self.app.primarySelectionText(a)) |bytes| {
-                    defer a.free(bytes);
-                    if (bytes.len != 0) {
-                        self.selections.primary.publish(bytes, self.input_serial) catch {};
-                    } else self.selections.primary.clear(self.input_serial);
-                } else |_| {}
-            }
-            if (self.app.primary_paste_requested) {
-                self.app.primary_paste_requested = false;
-                self.selections.primary_target = self;
-                if (self.selections.primary.paste() catch null) |own| self.app.pastePrimary(own);
-            }
-        }
-
-        pub fn cancelPrimaryPaste(self: *Client) void {
-            if (has_primary and self.selections.primary_target == self) {
-                self.selections.primary.cancelPaste();
-                self.selections.primary_target = null;
-            }
         }
 
         /// Whether a closing window may be destroyed now. An App that hands focus

@@ -86,21 +86,9 @@ pub fn run(comptime App: type, comptime Client: type, app: *App, init: std.proce
         if (events & (c.POLLERR | c.POLLHUP) != 0) return error.DisplayFailed;
 
         // A finished paste lands before input that arrived with it.
-        if (selections.clipboard.dispatch()) |value| {
-            var received = value;
-            defer received.deinit();
-            if (Client.has_clipboard) if (selections.paste_target) |target| {
-                if (!target.app.paste_requested) target.app.pasteText(received.bytes.items);
-            };
-            selections.paste_target = null;
-        }
+        if (Client.has_clipboard) selections.clipboard.dispatchPaste(Client, &selections.paste_target);
         if (display.dispatchPending() != .SUCCESS) return error.DisplayFailed;
-        if (Client.has_primary) if (selections.primary.dispatch()) |value| {
-            var received = value;
-            defer received.deinit();
-            if (selections.primary_target) |target| target.app.pastePrimary(received.bytes.items);
-            selections.primary_target = null;
-        };
+        if (Client.has_primary) selections.primary.dispatchPaste(Client, &selections.primary_target);
 
         var offset: usize = connection_slots;
         for (windows.items) |window| {

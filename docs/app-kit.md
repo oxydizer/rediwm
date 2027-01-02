@@ -61,6 +61,27 @@ at the caret until then). The host enables, disables and resets the input
 for focus and target changes; it advertises no surrounding text.
 RediTerm (`src/rediterm/app.zig`) uses all of them.
 
+### Clipboard media and file drops
+
+Apps with a text clipboard can also implement `wantsImage(*App) bool` and
+`pasteImage(*App, mime: []const u8, bytes: []const u8)`. Return true only for
+an explicit media paste. The host prefers PNG, then accepts JPEG or WebP,
+with a 32 MiB limit for images. It can supply text on this route too. Empty
+bytes indicate an unavailable or failed transfer. A regular field still
+receives only text via `pasteText` with the original 1 MiB limit.
+
+Implement `pasteFailed(*App, primary: bool) void` to handle text transfers
+that fail to start, exceed the limit, time out, or encounter a read error.
+The argument is true for the primary selection and false for the clipboard.
+A failed media request still calls `pasteImage` with the selected MIME type
+and empty bytes. Neither path delivers a partial transfer. A new request
+on the same channel supersedes the previous one.
+
+For file drops, return a stable destination token from
+`fileDropTarget(*App, x: f64, y: f64) ?u64`. Recheck it when the asynchronous
+URI list arrives in `receiveFileDrop(*App, token: u64, data: []const u8) bool`.
+The host negotiates a copy and never requests source deletion.
+
 ## Pointer cursors
 
 The host sends cursor names through the `cursor-shape-v1` protocol when available.
