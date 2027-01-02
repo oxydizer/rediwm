@@ -106,8 +106,8 @@ scratch: std.ArrayList(u32) = .empty,
 strings: std.heap.ArenaAllocator = .init(a),
 revision: ?u64 = null,
 dirty: bool = true,
-configured_frost: ?material.Look = null,
-frost: ?material.Look = null,
+configured_material: ?material.Look = null,
+active_material: ?material.Look = null,
 hover: u64 = 0,
 pressed: u64 = 0,
 /// A held chip. It clicks unless the pointer traveled; then it moves.
@@ -173,7 +173,7 @@ pub fn init(self: *Bar, io: std.Io, env: std.process.Environ, prefs: ?*const con
 /// The taskbar's part of the config, at the start and after each save.
 pub fn applyPreferences(self: *Bar, loaded: *const config.loader.Config) void {
     ui.anim.applySettings(loaded.animations);
-    self.configureFrost(loaded.compositor);
+    self.configureMaterial(loaded.compositor);
     self.sections = loaded.compositor.taskbar_items;
     self.position = loaded.compositor.taskbar_position;
     self.alignment = loaded.compositor.taskbar_alignment;
@@ -565,7 +565,7 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
         self.dirty = true;
     }
     if (self.window_menu.open and !self.window_menu.valid(server)) self.dismiss();
-    self.syncFrost(result.panel_material);
+    self.syncMaterial(result.panel_material);
     if (self.window_menu.open and self.window_menu.frosted != result.backdrops) {
         self.window_menu.frosted = result.backdrops;
         self.dirty = true;
@@ -647,19 +647,20 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
     return self.dirty;
 }
 
-fn configureFrost(self: *Bar, prefs: config.loader.CompositorConfig) void {
-    self.configured_frost = if (prefs.taskbar_material == .frosted) material.resolveTaskbar(prefs, true) else null;
+fn configureMaterial(self: *Bar, prefs: config.loader.CompositorConfig) void {
+    self.configured_material = material.resolveTaskbar(prefs, true);
 }
 
-fn syncFrost(self: *Bar, available: bool) void {
-    const wanted = if (available) self.configured_frost else null;
-    if (std.meta.eql(wanted, self.frost)) return;
-    self.frost = wanted;
+fn syncMaterial(self: *Bar, available: bool) void {
+    const wanted = if (available) self.configured_material else null;
+    if (std.meta.eql(wanted, self.active_material)) return;
+    self.active_material = wanted;
     self.dirty = true;
 }
 
 fn panelBackdrop(self: *const Bar) native.struct_native_backdrop {
-    const look = self.frost orelse return .{};
+    const look = self.active_material orelse return .{};
+    if (look.blur <= 0) return .{};
     return .{
         .sigma = look.blur,
         .saturation = material.blur_saturation,
@@ -690,16 +691,16 @@ test {
 test "native taskbar raster frost follows Classic and retires on capability loss" {
     var bar: Bar = .{ .box = .{ .width = 64, .height = 24 }, .dirty = false };
     var prefs: config.loader.CompositorConfig = .{};
-    bar.configureFrost(prefs);
-    bar.syncFrost(true);
-    try std.testing.expect(!bar.dirty and bar.frost == null);
+    bar.configureMaterial(prefs);
+    bar.syncMaterial(true);
+    try std.testing.expect(!bar.dirty and bar.active_material == null);
     prefs.taskbar_material_enabled = true;
     prefs.taskbar_material = .frosted;
     prefs.taskbar_material_intensity = 0.5;
-    bar.configureFrost(prefs);
-    bar.syncFrost(false);
+    bar.configureMaterial(prefs);
+    bar.syncMaterial(false);
     try std.testing.expect(!bar.dirty and bar.panelBackdrop().sigma == 0);
-    bar.syncFrost(true);
+    bar.syncMaterial(true);
     const look = material.resolveTaskbar(prefs, true).?;
     try std.testing.expect(bar.dirty and bar.panelBackdrop().sigma == look.blur);
     try std.testing.expectEqual(material.blur_saturation, bar.panelBackdrop().saturation);
@@ -707,7 +708,7 @@ test "native taskbar raster frost follows Classic and retires on capability loss
         .look = .{ .width = 64, .height = 24, .radius = 4, .outline = 1, .flush = false, .top = false },
         .start = .{}, .logo = null, .sample = .{ .hover = 0, .open_amt = 0 },
         .capture = .{}, .capture_hover = 0, .capture_press = 1,
-        .tint = bar.frost.?.tint,
+        .tint = bar.active_material.?.tint,
     };
     var pixels: [64 * 24]u32 = undefined;
     strip.render(&pixels, 64, 24, true);
@@ -716,11 +717,58 @@ test "native taskbar raster frost follows Classic and retires on capability loss
     try std.testing.expectEqual(expected.argb(), pixels[12 * 64 + 32]);
     try std.testing.expectEqual(@as(u32, 0), pixels[0]);
     bar.dirty = false;
-    bar.syncFrost(true);
+    bar.syncMaterial(true);
     try std.testing.expect(!bar.dirty);
-    bar.syncFrost(false);
-    try std.testing.expect(bar.dirty and bar.frost == null and bar.panelBackdrop().sigma == 0);
+    bar.syncMaterial(false);
+    try std.testing.expect(bar.dirty and bar.active_material == null and bar.panelBackdrop().sigma == 0);
     strip.tint = null;
     strip.render(&pixels, 64, 24, true);
     try std.testing.expectEqual(@import("types.zig").Color.bar_fill().argb(), pixels[12 * 64 + 32]);
+
+    // Reload clear without changing layout. Keep the foreground and outline,
+    // omit the strip fill entirely and never schedule a blur for clear.
+    prefs.taskbar_material = .clear;
+    bar.configureMaterial(prefs);
+    bar.dirty = false;
+    bar.syncMaterial(true);
+    try std.testing.expect(bar.dirty and bar.active_material.?.tint == 0);
+    try std.testing.expectEqualDeep(native.struct_native_backdrop{}, bar.panelBackdrop());
+    strip.tint = bar.active_material.?.tint;
+    strip.look.flush = true;
+    strip.look.radius = 0;
+    strip.render(&pixels, 64, 24, true);
+    try std.testing.expectEqual(@as(u32, 0), pixels[12 * 64 + 32]);
+    try std.testing.expectEqual(@import("types.zig").Color.outline().argb(), pixels[32]);
+    bar.syncMaterial(false);
+    try std.testing.expect(bar.active_material == null);
+}
+
+test "native taskbar raster follows the linked GPU backdrop capability" {
+    const scene = @import("native_scene");
+    const backdrop = @import("../native_backdrop.zig");
+    var server: scene.struct_server = .{};
+    try std.testing.expect(!backdrop.backdrop_supported(&server));
+    try std.testing.expectEqual(!std.mem.eql(u8, @import("native_options").renderer_name, "pixman"), @hasDecl(scene, "gpu_backdrops"));
+    if (comptime @hasDecl(scene, "gpu_backdrops")) {
+        // Only the real adapter's capability flags are consulted here.
+        const Adapter = if (@import("native_options").vulkan) @import("../native_vulkan.zig") else @import("../native_gles.zig");
+        var graphics: Adapter.Graphics = .{};
+        server.graphics = @ptrCast(&graphics);
+        const head = &server.heads[0];
+        head.box.width = 800;
+        head.pixels.width = 1000;
+        var bar: Bar = .{ .box = .{ .width = 800, .height = 48 } };
+        bar.configureMaterial(.{ .taskbar_material_enabled = true, .taskbar_material = .frosted, .taskbar_material_intensity = 0.5 });
+        bar.syncMaterial(backdrop.backdrop_supported(&server));
+        const logical = bar.panelBackdrop();
+        try std.testing.expectEqual(@as(f32, 20), backdrop.physical(&server, logical, head).sigma);
+        graphics.blur_failed = true;
+        try std.testing.expectEqual(@as(f32, 0), backdrop.physical(&server, logical, head).sigma);
+        bar.dirty = false;
+        bar.syncMaterial(backdrop.backdrop_supported(&server));
+        try std.testing.expect(bar.dirty and bar.active_material == null);
+        graphics.blur_failed = false;
+        graphics.disabled = true;
+        try std.testing.expect(!backdrop.backdrop_supported(&server));
+    }
 }

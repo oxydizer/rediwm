@@ -174,7 +174,7 @@ pub fn paintAtScale(self: *Bar, ptr: [*c]u32, width: i32, height: i32, scale: f3
     const sample = start_button.Paint{ .hover = if (self.hover == start_id) 1 else 0, .open_amt = if (self.start.open or self.pressed == start_id) 1 else 0 };
     (StripPaint{
         .look = look,
-        .tint = if (self.frost) |look_| look_.tint else null,
+        .tint = if (self.active_material) |look_| look_.tint else null,
         .start = start,
         .logo = logo,
         .sample = sample,

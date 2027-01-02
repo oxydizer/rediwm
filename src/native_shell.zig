@@ -132,7 +132,7 @@ const Shell = struct {
         if (server.docks) |docks| docks.*.sync.?(server);
         var panel: c.struct_panel_box = .{ .repaint_probe = server.causal_origin != null, .backdrops = @import("native_backdrop.zig").backdrop_supported(server) };
         // Fullscreen already removes the panel from the scene in order().
-        if (comptime installed) panel.panel_material = @import("native_options").vulkan and panel.backdrops and
+        panel.panel_material = panel.backdrops and
             server.locker == null and server.guard_view == null and !server.capture_suspended;
         var panel_delay: c_int = 0;
         const primary = server.heads[0].box;
@@ -828,6 +828,10 @@ export fn desktop_animation_presented(server: *Server, head: c_uint) void {
     const shell = of(server) orelse return;
     if (server.switcher_frame) |row| row(server.seat, c.ROW_SHOWN, head);
     if (head != 0) return;
+    // A blur allocation can fail while drawing, after panel_step. Queue one
+    // coalesced repaint to restore the theme fill even on an idle desktop.
+    if (shell.panel.backdrop.sigma > 0 and !@import("native_backdrop.zig").backdrop_supported(server))
+        desktop_changed(server);
     shell.frames_shown = true;
     if (!shell.frame_awaited or server.failed != 0) return;
     shell.frame_awaited = false;
