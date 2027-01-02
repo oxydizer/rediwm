@@ -24,6 +24,7 @@ geometry: view.Geometry = undefined,
 box: Box = .{},
 tail: placement.Tail = .{},
 factor: f32 = 1,
+painted: ?surface_geometry.Raster = null,
 pointer: ?[2]f32 = null,
 pressed: ?controls.Control = null,
 glow: [3]ui.interaction_surface.GlowEntry = @splat(.{}),
@@ -41,6 +42,7 @@ pub fn show(self: *Popup) void {
 
 pub fn dismiss(self: *Popup) void {
     self.open = false;
+    self.painted = null;
     self.box = .{};
     self.world_clocks.deinit();
     self.pointer = null;
@@ -72,6 +74,7 @@ pub fn tick(self: *Popup, delay: *c_int) bool {
 }
 
 pub fn layout(self: *Popup, work: Box, anchor: Box, position: Position) void {
+    self.painted = null;
     const prior = self.box;
     self.box = .{};
     defer if (!std.meta.eql(prior, self.box)) {
@@ -105,6 +108,7 @@ pub fn motion(self: *Popup, x: f64, y: f64, inside: bool) bool {
 }
 
 fn operate(self: *Popup, control: controls.Control) void {
+    self.painted = null;
     switch (control) {
         .previous_month => view.navigate(self, -1),
         .next_month => view.navigate(self, 1),
@@ -135,13 +139,37 @@ pub fn key(self: *Popup, sym: u32) void {
     }
 }
 
+// Classic's calendar-specific pointed border is not a rounded popup
+// material. Keep it and its own text palette on the ordinary path.
+pub fn supportsSmoke(self: *const Popup) bool {
+    const tokens = ui.theme.shellPalette();
+    return self.open and self.box.width > 0 and self.box.height > 0 and
+        (self.tail.height == 0 or tokens.popup_bg != null or tokens.popup_blur);
+}
+
 pub fn paint(self: *Popup, ptr: [*c]u32) bool {
-    if (!self.open or self.box.width <= 0 or self.box.height <= 0) return false;
+    self.painted = null;
+    const raster = surface_geometry.Raster.atDensity(self.box.width, self.box.height, 1) orelse return false;
+    return self.paintLayer(ptr, raster, false);
+}
+
+pub fn paintAtScale(self: *Popup, ptr: [*c]u32, width: i32, height: i32, density: f32) bool {
+    self.painted = null;
+    const raster = surface_geometry.Raster.forMenu(self.box, Box{ .width = width, .height = height }) orelse return false;
+    if (raster.scale != density or !self.paintLayer(ptr, raster, false)) return false;
+    self.painted = raster;
+    return true;
+}
+
+pub fn paintControls(self: *Popup, ptr: [*c]u32, raster: surface_geometry.Raster) bool {
+    if (!self.supportsSmoke() or !std.meta.eql(self.painted orelse return false, raster)) return false;
+    return self.paintLayer(ptr, raster, true);
+}
+
+fn paintLayer(self: *Popup, ptr: [*c]u32, raster: surface_geometry.Raster, edge_only: bool) bool {
+    if (!self.open or ptr == null or self.box.width <= 0 or self.box.height <= 0) return false;
     const locale = view.timeLocale(std.heap.c_allocator, self.prefs.formats) orelse return false;
     defer c.freelocale(locale);
-    // This host still paints the logical raster. A physical menu route is
-    // a separate change; do not silently alter its current density here.
-    const raster = surface_geometry.Raster.atDensity(self.box.width, self.box.height, 1) orelse return false;
     const frame = surface_geometry.SurfaceFrame.init(raster, self.factor) orelse return false;
     const pixels = ptr[0 .. frame.pixelCount() orelse return false];
     @memset(pixels, 0);
@@ -152,7 +180,12 @@ pub fn paint(self: *Popup, ptr: [*c]u32) bool {
     if (tail.height != 0 and tokens.popup_bg == null and !tokens.popup_blur) {
         @import("../popup_background.zig").paintCalendar(&renderer, self.geometry.body_height, tail.height, tail.tip, tail.top);
     } else {
-        tail.paint(&renderer, 368, self.geometry.body_height + tail.height);
+        const full_height = self.geometry.body_height + tail.height;
+        if (edge_only) {
+            @import("preview_frame.zig").paintEdge(&renderer, 368, full_height, .{ 0, 0, 0, 0 });
+        } else {
+            tail.paint(&renderer, 368, full_height);
+        }
         tokens.text_secondary = tokens.window_fg;
         tokens.faint = tokens.window_dim;
     }

@@ -31,6 +31,7 @@ struct panel_box {
   struct native_backdrop menu_backdrop;
   float smoke_speed; /* zero keeps static smoke */
   bool workspace_smoke; /* input: Vulkan SDR */
+  bool calendar_smoke; /* input: single-head ordinary popup */
   /* Borrowed only for this panel step, never callable by a client. */
   void *smoke_context;
   /* Same raster as the ordinary popup. Coordinates for input stay logical. */

@@ -480,6 +480,7 @@ pub fn menuVisible(self: *const Bar) bool {
 pub fn menuPhysicalRaster(self: *const Bar) bool {
     return switch (self.activeMenu()) {
         .start, .notices, .emoji, .volume, .window_menu, .picker => true,
+        .calendar => self.smoke_owner == .calendar,
         .none => self.notices.visible(),
         else => false,
     };
@@ -490,6 +491,7 @@ pub fn menuPaintPhysical(self: *Bar, pixels: [*c]u32, width: i32, height: i32, s
         .start => self.start.paintAtScale(pixels, width, height, scale),
         .emoji => self.emoji.paintAtScale(pixels, width, height, scale),
         .volume => self.volume.paintAtScale(pixels, width, height, scale),
+        .calendar => self.calendar.paintAtScale(pixels, width, height, scale),
         .window_menu => self.window_menu.paintAtScale(pixels, width, height, scale),
         .picker => self.picker.paintAtScale(pixels, width, height, scale),
         .notices, .none => self.notices.paintAtScale(pixels, width, height, scale),
@@ -632,7 +634,7 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
     }
     if (self.dirty) self.arrange();
     self.syncPopup(result.panel_material);
-    self.syncSmoke(result.workspace_smoke);
+    self.syncSmoke(if (self.activeMenu() == .calendar) result.calendar_smoke else result.workspace_smoke);
     result.* = .{ .x = self.box.x, .y = self.box.y, .width = self.box.width, .height = self.box.height, .work_x = self.work.x, .work_y = self.work.y, .work_width = self.work.width, .work_height = self.work.height, .desktop_gone = gone };
     const tip = if (self.activeMenu() == .start) self.start.tip else Box{};
     const frame = self.slide.step(self.activeMenu(), self.menuBox(), tip, self.menuBox().width > 0, self.position, ui.anim.nowMs(), delay);
@@ -706,7 +708,8 @@ fn syncPopup(self: *Bar, available: bool) void {
 fn syncSmoke(self: *Bar, available: bool) void {
     const menu = self.activeMenu();
     const wanted = if (available and !self.capturing and !self.picker.retiring and
-        (menu == .workspace_menu or menu == .battery or menu == .volume)) self.configured_smoke else null;
+        (menu == .workspace_menu or menu == .battery or menu == .volume or
+        (menu == .calendar and self.calendar.supportsSmoke()))) self.configured_smoke else null;
     const owner = if (wanted != null) menu else Menu.none;
     const box = if (wanted != null) self.menuBox() else Box{};
     if (self.smoke_owner == owner and std.meta.eql(self.smoke_box, box) and
@@ -730,10 +733,11 @@ fn paintSmokeRaster(context: ?*anyopaque, pixels: [*c]u32, raw: ?*anyopaque, wid
     const kind = self.activeMenu();
     if (kind != self.smoke_owner or self.capturing or self.picker.retiring or
         !std.meta.eql(self.menuBox(), self.smoke_box)) return false;
-    if (kind != .volume and (width != self.smoke_box.width or height != self.smoke_box.height or density != 1)) return false;
+    if (kind != .volume and kind != .calendar and (width != self.smoke_box.width or height != self.smoke_box.height or density != 1)) return false;
     const raster = @import("../shell_surface_geometry.zig").Raster.atDensity(width, height, density) orelse return false;
     const factor = switch (kind) {
         .volume => self.volume.factor * density,
+        .calendar => self.calendar.factor * density,
         .workspace_menu => self.workspace_menu.factor,
         .battery => self.battery.factor,
         else => return false,
@@ -752,6 +756,7 @@ fn paintSmokeRaster(context: ?*anyopaque, pixels: [*c]u32, raw: ?*anyopaque, wid
         v[1] = std.math.clamp((v[1] * @as(f32, @floatFromInt(g.height)) + @as(f32, @floatFromInt(g.y))) / h, 0, 1);
     }
     if (kind == .volume) return self.volume.paintControls(pixels, raster);
+    if (kind == .calendar) return self.calendar.paintControls(pixels, raster);
     if (kind == .battery) return self.battery.paintControls(pixels);
     const menu = &self.workspace_menu;
     const old = menu.material_tint;
@@ -996,4 +1001,51 @@ test "native taskbar raster battery smoke owns one cleared edge and retires on p
     bar.capturing = true;
     bar.syncSmoke(true);
     try t.expect(!paintSmoke(&bar, controls.ptr, &mesh));
+}
+
+test "native taskbar raster calendar smoke matches physical layout and rejects stale ink" {
+    const t = std.testing;
+    var bar: Bar = .{};
+    const popup = &bar.calendar;
+    defer popup.dismiss();
+    bar.configureMaterial(.{ .popup_material_enabled = true, .popup_material = .smoke, .popup_material_intensity = 0.5 });
+    popup.show();
+    popup.year = 2026;
+    popup.month = 12;
+    const work = Box{ .width = 800, .height = 640 };
+    const anchor = Box{ .x = 0, .y = 240, .width = 40, .height = 40 };
+    popup.layout(work, anchor, .left);
+    bar.syncSmoke(true);
+    try t.expect(bar.menuPhysicalRaster());
+    const logical = popup.box;
+    const width = @divExact(logical.width * 5, 4);
+    const height = @divTrunc(logical.height * 5 + 2, 4);
+    const raster = @import("../shell_surface_geometry.zig").Raster.forMenu(logical, Box{ .width = width, .height = height }).?;
+    try t.expectEqual(@as(f32, 1.25), raster.scale);
+    const size: usize = @intCast(width * height);
+    const pixels = try t.allocator.alloc(u32, size + 1);
+    defer t.allocator.free(pixels);
+    pixels[size] = 0x12345678;
+    var mesh: @import("../effects/ribbon.zig").Mesh = .{};
+    try t.expect(bar.menuPaintPhysical(pixels.ptr, width, height, raster.scale));
+    try t.expect(!paintSmokeRaster(&bar, pixels.ptr, &mesh, width - 1, height, raster.scale));
+    const nav = @import("../calendar_controls.zig").Control.next_month.rect();
+    _ = popup.motion(@as(f64, @floatFromInt(logical.x)) + (nav.x + 10) * popup.factor,
+        @as(f64, @floatFromInt(logical.y)) + (nav.y + 10) * popup.factor, true);
+    popup.button(true);
+    try t.expect(bar.menuPaintPhysical(pixels.ptr, width, height, raster.scale));
+    try t.expect(paintSmokeRaster(&bar, pixels.ptr, &mesh, width, height, raster.scale));
+    try t.expect(mesh.edge == 5 and mesh.count >= 4 and pixels[size] == 0x12345678);
+    try t.expect(pixels[200 * 460 + 6] == 0);
+    try t.expectEqualDeep(logical, popup.box);
+    bar.smoke_owner = .volume;
+    try t.expect(!paintSmokeRaster(&bar, pixels.ptr, &mesh, width, height, raster.scale));
+    bar.smoke_owner = .calendar;
+    popup.button(false);
+    try t.expect(popup.month == 1 and popup.year == 2027);
+    try t.expect(!paintSmokeRaster(&bar, pixels.ptr, &mesh, width, height, raster.scale));
+    popup.layout(work, anchor, .left);
+    bar.syncSmoke(false);
+    try t.expect(!bar.menuPhysicalRaster() and bar.menuPaint(pixels.ptr));
+    try t.expect(!paintSmokeRaster(&bar, pixels.ptr, &mesh, width, height, raster.scale));
 }

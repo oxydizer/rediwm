@@ -141,6 +141,9 @@ const Shell = struct {
             server.locker == null and server.guard_view == null and !server.capture_suspended;
         panel.workspace_smoke = @hasDecl(c, "vulkan_start") and panel.panel_material and server.head_count != 0 and
             server.heads[0].hdr_white == 0 and server.desktop_capture_pending == null and server.captures.next == &server.captures;
+        panel.calendar_smoke = panel.workspace_smoke and server.head_count == 1 and
+            !self.switcher_visible and !self.capturePickerOpen() and server.move_perimeter == null and
+            server.heads[0].mode.transform == 0;
         var panel_delay: c_int = 0;
         const primary = server.heads[0].box;
         const bar_dirty = host.panel_step.?(host.context, primary.width, primary.height, server.windows_revision, &panel, &panel_delay);
