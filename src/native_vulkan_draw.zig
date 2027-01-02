@@ -198,7 +198,7 @@ fn moveAnchor(items: []const c.struct_scene_draw, id: u64, decorated: ?*const c.
     const window = group.?;
     const tree = window.tree orelse return error.Vulkan;
     if (tree.*.node.x != layer.tree_x or tree.*.node.y != layer.tree_y or
-        window.desktop_hidden or !tree.*.node.enabled or tree.*.node.data != @as(*anyopaque, @ptrCast(window))) return error.Vulkan;
+        window.desktop_hidden or !tree.*.node.enabled or @as(?*const anyopaque, tree.*.node.data) != @as(*const anyopaque, @ptrCast(window))) return error.Vulkan;
     var start: ?usize = null;
     var ended = false;
     var chrome = false;
