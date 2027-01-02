@@ -74,55 +74,10 @@ pub const PanSession = struct {
     inhibited: bool = false,
 };
 
-/// The other half of a manually tiled pair being resized together.
-pub const ResizePeerSession = struct {
-    toplevel: *Toplevel,
-    snapshot: resize.ResizeSnapshot,
-    latest_desired_size: resize.ClientSize,
-    dirty: bool = false,
-    outstanding_configure: Toplevel.ConfigureWait = .none,
-    last_sent_width: i32 = 0,
-    last_sent_height: i32 = 0,
-};
-
-pub const ResizeSession = struct {
-    toplevel: *Toplevel,
-    generation: u64,
-    initiating_device: ?*wlr.InputDevice,
-    initiating_button: u32,
-    edges: resize.Edges,
-    snapshot: resize.ResizeSnapshot,
-    latest_desired_size: resize.ClientSize,
-    peer: ?ResizePeerSession = null,
-    dirty: bool = false,
-    pacing_output: ?*Output = null,
-    outstanding_configure: Toplevel.ConfigureWait = .none,
-    last_sent_width: i32 = 0,
-    last_sent_height: i32 = 0,
-    settling: bool = false,
-
-    /// Whether a toplevel participates in this resize gesture.
-    pub fn includes(self: *const ResizeSession, toplevel: *const Toplevel) bool {
-        if (self.toplevel == toplevel) return true;
-        const peer = self.peer orelse return false;
-        return peer.toplevel == toplevel;
-    }
-
-    /// Native clients have independent configure/commit pacing. During a
-    /// Classic paired drag their frame geometry instead follows one pointer.
-    pub fn presentsPair(self: *const ResizeSession) bool {
-        if (self.toplevel.server.world.workspaces.mode == .canvas) return false;
-        const peer = self.peer orelse return false;
-        return self.toplevel.backend == .xdg and peer.toplevel.backend == .xdg;
-    }
-
-    /// Whether either participant is still waiting for its client configure.
-    pub fn hasOutstandingConfigure(self: *const ResizeSession) bool {
-        if (self.outstanding_configure != .none) return true;
-        const peer = self.peer orelse return false;
-        return peer.outstanding_configure != .none;
-    }
-};
+const sessions = @import("input/resize_session.zig");
+pub const ResizeSession = sessions.ResizeSession;
+pub const ResizePeerSession = sessions.ResizePeerSession;
+const magnetic = @import("input/magnetic.zig");
 
 /// A left-button press on a taskbar chip, retained while deciding whether
 /// the gesture is a click or a drag.
@@ -489,6 +444,7 @@ pub fn hyprShape(input: *const Input, name: [*:0]const u8) bool {
 }
 
 pub fn deinit(input: *Input) void {
+    magnetic.stop(input);
     if (input.tiling_grab) |*grab| {
         if (grab.snapshot) |*tree| tree.deinit(gpa);
         if (grab.undo_snapshot) |snapshot| snapshot.destroy();
@@ -648,6 +604,7 @@ pub fn detachToplevel(input: *Input, toplevel: *Toplevel) void {
     input.drag_taskbar_hover.detach(toplevel);
     if (input.grabbed_toplevel == toplevel) input.clearGrab();
     if (input.resize_session) |session| {
+        if (session.magnet.candidate == toplevel.id) magnetic.stop(input);
         if (session.includes(toplevel)) input.cancelResize();
     }
 }
@@ -703,7 +660,10 @@ pub const updateDockReveal = input_motion.updateDockReveal;
 pub const processCursorMotion = input_motion.processCursorMotion;
 pub const refreshPointer = input_motion.refreshPointer;
 pub const processMove = input_motion.processMove;
-pub const processResize = input_motion.processResize;
+pub fn processResize(input: *Input) void {
+    if (magnetic.holding(input)) return;
+    input_motion.processResize(input);
+}
 
 // input/buttons.zig
 pub const cursorButton = input_buttons.cursorButton;
