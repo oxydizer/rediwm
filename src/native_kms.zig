@@ -372,6 +372,7 @@ pub const Kms = struct {
         }
         if (!c.output_layout(server, &modes, @intCast(self.count))) return false;
         if (outputs.has_gpu) server.render_direct = renderDirect;
+        if (@hasDecl(c, "vulkan_start")) server.move_ready = moveReady;
         if (self.idle_probe_enabled and self.timing_enabled) server.idle_probe = idleSnapshot;
         if (self.move_probe_enabled and self.timing_enabled) server.move_probe = measureMove;
         if (self.late_enabled and self.move_probe_enabled and self.timing_enabled) {
@@ -491,6 +492,9 @@ pub const Kms = struct {
         if (self.fd < 0) return;
         const server = self.server;
         server.capture_suspended = true;
+        server.move_ready = null;
+        if (comptime @hasDecl(c, "vulkan_start") and @hasDecl(@import("root"), "Host"))
+            @import("native_shell.zig").retireMove(server);
         @import("native_workspace_drift.zig").notify(server, .retire);
         if (server.desktop_input != null) if (server.desktop_input.*.polkit_cancel) |cancel| cancel(server.desktop_input.*.context);
         if (outputs.has_gpu) c.dma_scanout_clear(server);
@@ -930,6 +934,18 @@ fn causalTransaction(server: [*c]Server, ready_ns: u64) callconv(.c) void {
     kms.causal_latest_transaction_ns = ready_ns;
 }
 
+// Only the ordinary single-head composed path. Never reuse a live
+// overlay background, experiment slot or capture image for the halo.
+fn moveReady(raw: [*c]Server) callconv(.c) bool {
+    const kms = backend(raw);
+    if (!kms.started or kms.away or kms.fd < 0 or kms.count != 1 or kms.overlay_live or kms.overlay_probe or
+        kms.overlay_pointer or kms.overlay_window_probe or kms.overlay_window_gpu or
+        kms.primary_modifier or kms.tiled_probe or raw.*.capture_suspended) return false;
+    const output = &kms.outputs[0];
+    return output.enabled and output.usesGpu() and output.hdr == null and
+        output.path.mode.transform == 0 and !c.capture_requested(raw, 0) and !c.desktop_capturing(raw);
+}
+
 fn renderDirect(server: [*c]Server) callconv(.c) bool {
     const kms = backend(server);
     var direct = kms.count != 0 and kms.fd >= 0;
@@ -1090,6 +1106,9 @@ fn disableSeat(session: ?*c.struct_libseat, data: ?*anyopaque) callconv(.c) void
         // probe's poll dispatch. Let the probe detach and unwind first.
         kms.overlay_disable_deferred = true;
         kms.server.capture_suspended = true;
+        kms.server.move_ready = null;
+        if (comptime @hasDecl(c, "vulkan_start") and @hasDecl(@import("root"), "Host"))
+            @import("native_shell.zig").retireMove(kms.server);
         @import("native_workspace_drift.zig").notify(kms.server, .retire);
         if (kms.server.desktop_input != null) if (kms.server.desktop_input.*.polkit_cancel) |cancel| cancel(kms.server.desktop_input.*.context);
         return;

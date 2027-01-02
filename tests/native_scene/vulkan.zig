@@ -1012,6 +1012,10 @@ test "polar preview records full rotated crop, border and isolated filtering in 
     }
 }
 
+fn allowMove(_: [*c]Server) callconv(.c) bool {
+    return true;
+}
+
 extern fn replay_move_strip(server: *Server, id: u64, mesh: *const c.struct_rediwm_ribbon, box: Box) bool;
 extern fn replay_popup_strip(server: *Server, mesh: *const c.struct_rediwm_ribbon, box: Box) bool;
 var strip_probe: ?struct {
@@ -1223,6 +1227,45 @@ test "procedural popup strip inherits damage, uploads once per frame and leaves 
             server.capture_suspended = false;
             try expect(c.vulkan_frame(&server));
             try expect(probe.draws == 1 and probe.vertex_offset == 0);
+
+            // Installed draw path. A frame leaf without a surface precedes
+            // both the below-parent child and root. No client upload owns it.
+            var tree: c.struct_rediwm_tree = .{};
+            tree.node.enabled = true;
+            tree.node.data = &moving;
+            moving.tree = &tree;
+            var client_buffer = buffer;
+            client_buffer.node.parent = &tree;
+            moving.visual.buffer = &client_buffer;
+            child.visual.buffer = &client_buffer;
+            var rim = view;
+            rim.buffer = &client_buffer;
+            var decorated = [_]c.struct_scene_draw{ draw, draw, group[1], group[2], group[3], draw };
+            decorated[1].view = &rim;
+            decorated[4].backdrop = .{ .sigma = 1, .saturation = 1 };
+            server.draws = .{ .data = &decorated, .size = @sizeOf(@TypeOf(decorated)), .alloc = @sizeOf(@TypeOf(decorated)) };
+            server.damage = full_frame(&server);
+            var live: c.struct_move_perimeter = .{ .map_id = 72, .mesh = ring, .box = box };
+            server.move_ready = allowMove;
+            server.move_perimeter = &live;
+            probe.* = .{ .check_owner = true };
+            try expect(c.vulkan_frame(&server));
+            try expect(probe.draws == 1 and probe.before == 1 and probe.quad_count == 9);
+            try expect(probe.strip_view == dummy and probe.vertex_offset == 0 and !server.smoke_submitted);
+            // Interleaved group, stale instance, then lost KMS eligibility.
+            decorated[2] = draw;
+            try expect(c.vulkan_frame(&server));
+            decorated[2] = group[1];
+            tree.node.x = 3;
+            try expect(c.vulkan_frame(&server));
+            tree.node.x = 0;
+            moving.map_id = 73;
+            try expect(c.vulkan_frame(&server));
+            server.move_ready = null;
+            live.map_id = 73;
+            try expect(c.vulkan_frame(&server));
+            try expect(probe.draws == 1);
+            server.move_perimeter = null;
         }
         try expect(objects.count() == 0);
     }

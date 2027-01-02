@@ -28,7 +28,9 @@ comptime {
     _ = windows;
 }
 
+const move_supported = installed and @hasDecl(c, "vulkan_start");
 const Shell = struct {
+    perimeter: if (move_supported) @import("native_move_glow.zig").Live else void = if (move_supported) .{} else {},
     server: *Server,
     host: *const Host,
     view: View = .{},
@@ -162,6 +164,10 @@ const Shell = struct {
         const chip_dirty = self.stepChipPreview(primary, &delay);
         var controls = @import("native_band.zig").stepControls(server);
         @import("native_inactive.zig").step(server, &controls);
+        if (move_supported and server.move_perimeter != null) {
+            controls.changed = true;
+            controls.active = true;
+        }
         if (controls.active and (delay == 0 or delay > frame_delay)) delay = frame_delay;
         var osd_dirty = false;
         if (self.osd.buffer != null) {
@@ -623,6 +629,7 @@ const Shell = struct {
 
     fn destroy(self: *Shell) void {
         const server = self.server;
+        server.move_perimeter = null;
         for ([_]?*c.struct_wl_event_source{ self.idle, self.wake, self.timer }) |source| {
             if (source) |live| _ = c.wl_event_source_remove(live);
         }
@@ -671,6 +678,21 @@ pub fn menuViewBox(server: *const Server) ?Box {
     const shell = of(server) orelse return null;
     if (!menuViewVisible(server) or shell.menu.outputs == 0) return null;
     return shell.menu.box;
+}
+
+pub fn retireMove(server: *Server) void {
+    server.move_perimeter = null;
+    if (comptime move_supported) {
+        const shell = of(server) orelse return;
+        shell.perimeter.drag = null;
+    }
+}
+
+pub fn sampleMove(server: *Server, damage: *Box) void {
+    if (!move_supported) return;
+    const shell = of(server) orelse return;
+    if (shell.perimeter.drag == null and (server.seat == null or server.seat.*.grab.target == null)) return;
+    shell.perimeter.update(server, damage, shell.capturePickerOpen());
 }
 
 fn of(server: *const Server) ?*Shell {

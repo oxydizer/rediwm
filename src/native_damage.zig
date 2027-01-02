@@ -285,6 +285,8 @@ pub export fn frame_damage(server: *Server) Box {
     for (draws, 0..) |*draw, i| old[i] = State.current(draw);
     history.size = bytes;
     server.full_repaint = false;
+    if (comptime @hasDecl(@import("root"), "Host") and @hasDecl(c, "vulkan_start"))
+        @import("native_shell.zig").sampleMove(server, &damage);
     return @import("native_backdrop.zig").expand(server, damage, null);
 }
 

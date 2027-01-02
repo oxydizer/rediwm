@@ -170,7 +170,7 @@ pub const Submission = struct {
 
 // Resolve only against this frame. A below-parent subsurface may precede
 // the root. Damage culling happens later and must not change this index.
-fn moveAnchor(items: []const c.struct_scene_draw, id: u64) Fault!usize {
+fn moveAnchor(items: []const c.struct_scene_draw, id: u64, decorated: ?*const c.struct_move_perimeter) Fault!usize {
     var first: ?usize = null;
     var found = false;
     var group: ?*const c.struct_surface = null;
@@ -191,7 +191,36 @@ fn moveAnchor(items: []const c.struct_scene_draw, id: u64) Fault!usize {
         }
     }
     if (!found) return error.Vulkan;
-    return first.?;
+    const layer = decorated orelse return first.?;
+
+    // Chrome, backing, and shadow leaves have no surface. Match the
+    // actual applied tree, never a neighboring draw's rectangle.
+    const window = group.?;
+    const tree = window.tree orelse return error.Vulkan;
+    if (tree.*.node.x != layer.tree_x or tree.*.node.y != layer.tree_y or
+        window.desktop_hidden or !tree.*.node.enabled or tree.*.node.data != @as(*anyopaque, @ptrCast(window))) return error.Vulkan;
+    var start: ?usize = null;
+    var ended = false;
+    var chrome = false;
+    for (items, 0..) |*item, i| {
+        const view: *const c.struct_scene_view = item.view;
+        const buffer = view.buffer orelse return error.Vulkan;
+        var parent = buffer.*.node.parent;
+        while (parent != null and parent != tree) parent = parent.*.node.parent;
+        const member = parent == tree;
+        if (view.surface) |leaf| {
+            if (member != (leaf.*.root == window)) return error.Vulkan;
+        }
+        if (!member) {
+            if (start != null) ended = true;
+            continue;
+        }
+        if (ended or item.head != 0 or view.preview_layer or view.peeked) return error.Vulkan;
+        if (view.surface == null and !view.passive) chrome = true;
+        if (start == null) start = i;
+    }
+    if (!chrome) return error.Vulkan;
+    return start.?;
 }
 
 // Mode 1 never samples tex, but the shared shader statically uses it.
@@ -226,8 +255,8 @@ const Strip = struct {
         const m = input.mesh;
         if (input.box.width <= 0 or input.box.height <= 0 or
             m.count < 4 or m.count > 256 or m.count % 2 != 0) return error.Vulkan;
-        // Only the standalone SDR replay has no controls owner. Never
-        // admit a perimeter through the installed workspace layer.
+        // Validate perimeter geometry before assigning its stack index.
+        // A workspace submission already has an owner and cannot use it.
         if (input.owner == null and m.edge == 1) {
             if (!@import("native_perimeter.zig").valid(m)) return error.Vulkan;
             return;
@@ -704,6 +733,21 @@ fn workspaceStrip(gpu: *Graphics, server: *c.struct_server, items: []const c.str
     return null;
 }
 
+fn moveStrip(gpu: *Graphics, server: *c.struct_server, items: []const c.struct_scene_draw, head: c_uint) ?Submission {
+    const layer = server.move_perimeter orelse return null;
+    const ready = server.move_ready orelse return null;
+    if (layer.*.layout != server.capture_layout_revision) return null;
+    if (gpu.disabled or gpu.blur_failed or gpu.hdr_white != 0 or head != 0 or server.head_count != 1 or
+        server.heads[0].hdr_white != 0 or server.workspace_smoke != null or server.locker != null or
+        server.guard_view != null or server.capture_suspended or server.desktop_capture_pending != null or
+        server.captures.next != &server.captures or layer.*.mesh.edge != 1 or layer.*.map_id == 0 or !ready(server)) return null;
+    var input: Submission = .{ .mesh = &layer.*.mesh, .box = layer.*.box, .map_id = layer.*.map_id };
+    Strip.validate(input) catch return null;
+    input.owner = moveAnchor(items, input.map_id, layer) catch return null;
+    if (gpu.popup_strip == null) gpu.buildPipeline(gpu.pass, c.SHADER_RIBBON, 0, true, &gpu.popup_strip) catch return null;
+    return input;
+}
+
 pub fn composeWithStrip(gpu: *Graphics, server: *c.struct_server, output: ?*Imported, head: c_uint, replay: ?Submission) Fault!void {
     if (replay) |input| {
         if (gpu.hdr_white != 0 or output != null or input.owner != null) return error.Vulkan;
@@ -721,11 +765,12 @@ pub fn composeWithStrip(gpu: *Graphics, server: *c.struct_server, output: ?*Impo
                 server.head_count != 1 or head != 0 or server.heads[0].hdr_white != 0 or
                 server.locker != null or server.guard_view != null or server.capture_suspended or
                 server.desktop_capture_pending != null or server.captures.next != &server.captures) return error.Vulkan;
-            input.owner = try moveAnchor(items, input.map_id);
+            input.owner = try moveAnchor(items, input.map_id, null);
         } else if (items.len != 1 or !drawable(gpu, &items[0], server.damage) or
             attachment(items[0].view.*.buffer.*.image) != null) return error.Vulkan;
     } else {
         smoke = workspaceStrip(gpu, server, items, head, if (output != null) box else server.damage);
+        if (smoke == null) smoke = moveStrip(gpu, server, items, head);
     }
     var frame = try plan(gpu, server, items, output, box, smoke);
     // The first blur in HDR needs another image to blend in.

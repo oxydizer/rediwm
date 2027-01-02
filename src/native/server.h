@@ -78,6 +78,13 @@ struct dock_hooks {
   void (*output_gone)(struct output_head *);
 };
 
+struct move_perimeter {
+  uint64_t map_id, layout;
+  int32_t tree_x, tree_y;
+  struct rediwm_snap box;
+  struct rediwm_ribbon mesh;
+};
+
 struct workspace_smoke {
   void *context;
   void (*notify)(void *, bool retire);
@@ -140,6 +147,8 @@ struct server {
   struct dma_formats *dma_feedback;
   struct desktop *desktop;
   bool smoke_submitted;
+  bool (*move_ready)(struct server *);
+  const struct move_perimeter *move_perimeter; /* shell-owned, current frame only */
   const struct workspace_smoke *workspace_smoke; /* borrowed from the shell */
   struct scene_view *guard_view;
   const struct tab_host *tab_host;
