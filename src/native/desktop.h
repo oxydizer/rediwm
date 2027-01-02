@@ -33,7 +33,8 @@ struct panel_box {
   bool workspace_smoke; /* input: Vulkan SDR */
   /* Borrowed only for this panel step, never callable by a client. */
   void *smoke_context;
-  bool (*paint_smoke)(void *, uint32_t *, void *);
+  /* Same raster as the ordinary popup. Coordinates for input stay logical. */
+  bool (*paint_smoke)(void *, uint32_t *, void *, int width, int height, float density);
   bool panel_material; /* input: eligible GPU panel, outside protected UI */
   struct native_backdrop panel_backdrop;
   float desktop_gone; /* how far the windows are gone for a peek at the desktop */

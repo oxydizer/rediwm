@@ -1184,6 +1184,38 @@ test "procedural popup strip inherits damage, uploads once per frame and leaves 
             server.heads[0].hdr_white = 100;
             try expect(c.vulkan_frame(&server));
             try expect(probe.draws == 2 and !server.smoke_submitted);
+            // Volume: a logical 8x8 popup owns a full 10x10 source at
+            // 125%. Never stretch the old logical controls to fit.
+            server.heads[0].hdr_white = 0;
+            server.damage = full_frame(&server);
+            const physical = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 10, 10, null, 0).?;
+            defer _ = c.pixman_image_unref(physical);
+            var full = buffer;
+            full.image = physical;
+            owner.buffer = &full;
+            owner.physical_raster = true;
+            owner.item.content.src_box = .{ .width = 10, .height = 10 };
+            try expect(c.vulkan_frame(&server));
+            try expect(probe.draws == 2 and !server.smoke_submitted);
+            const crisp = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 10, 10, null, 0).?;
+            defer _ = c.pixman_image_unref(crisp);
+            layer.controls = crisp;
+            probe.* = .{ .check_owner = true };
+            try expect(c.vulkan_frame(&server));
+            try expect(probe.draws == 1 and probe.before == 1 and server.smoke_submitted);
+            try expect(probe.strip_view != 0 and probe.strip_view == probe.controls_view);
+            const physical_uploads = probe.uploads;
+            layer.mesh.fade[1] = 0.75;
+            try expect(c.vulkan_frame(&server));
+            try expect(probe.draws == 2 and probe.uploads == physical_uploads);
+            server.smoke_submitted = false;
+            stack[1].target.width = 9;
+            try expect(c.vulkan_frame(&server));
+            stack[1].target.width = 10;
+            owner.item.content.src_box.width = 9;
+            try expect(c.vulkan_frame(&server));
+            try expect(probe.draws == 2 and !server.smoke_submitted);
+            owner.item.content.src_box.width = 10;
             // Retire the borrowed layer and return to ordinary SDR composition.
             server.workspace_smoke = null;
             server.heads[0].hdr_white = 0;

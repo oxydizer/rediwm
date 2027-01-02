@@ -641,7 +641,7 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
         if (ui.anim.enabled() and !ui.anim.reducedMotion() and !ui.anim.clockOverridden())
             result.smoke_speed = self.smoke_speed;
         result.smoke_context = self;
-        result.paint_smoke = paintSmoke;
+        result.paint_smoke = paintSmokeRaster;
     }
     result.menu_dx = frame.offset[0];
     result.menu_dy = frame.offset[1];
@@ -706,7 +706,7 @@ fn syncPopup(self: *Bar, available: bool) void {
 fn syncSmoke(self: *Bar, available: bool) void {
     const menu = self.activeMenu();
     const wanted = if (available and !self.capturing and !self.picker.retiring and
-        (menu == .workspace_menu or menu == .battery)) self.configured_smoke else null;
+        (menu == .workspace_menu or menu == .battery or menu == .volume)) self.configured_smoke else null;
     const owner = if (wanted != null) menu else Menu.none;
     const box = if (wanted != null) self.menuBox() else Box{};
     if (self.smoke_owner == owner and std.meta.eql(self.smoke_box, box) and
@@ -719,14 +719,21 @@ fn syncSmoke(self: *Bar, available: bool) void {
 
 // The ordinary menu stays intact for capture, CPU and renderer fallback.
 // Only the extra controls image omits the body. Both are immutable uploads.
-fn paintSmoke(context: ?*anyopaque, pixels: [*c]u32, raw: ?*anyopaque) callconv(.c) bool {
+fn paintSmoke(self: *Bar, pixels: [*c]u32, raw: ?*anyopaque) bool {
+    return paintSmokeRaster(self, pixels, raw, self.smoke_box.width, self.smoke_box.height, 1);
+}
+
+fn paintSmokeRaster(context: ?*anyopaque, pixels: [*c]u32, raw: ?*anyopaque, width: c_int, height: c_int, density: f32) callconv(.c) bool {
     const self: *Bar = @ptrCast(@alignCast(context orelse return false));
     const mesh: *@import("../effects/ribbon.zig").Mesh = @ptrCast(@alignCast(raw orelse return false));
     const look = self.workspace_smoke orelse return false;
     const kind = self.activeMenu();
     if (kind != self.smoke_owner or self.capturing or self.picker.retiring or
         !std.meta.eql(self.menuBox(), self.smoke_box)) return false;
+    if (kind != .volume and (width != self.smoke_box.width or height != self.smoke_box.height or density != 1)) return false;
+    const raster = @import("../shell_surface_geometry.zig").Raster.atDensity(width, height, density) orelse return false;
     const factor = switch (kind) {
+        .volume => self.volume.factor * density,
         .workspace_menu => self.workspace_menu.factor,
         .battery => self.battery.factor,
         else => return false,
@@ -734,8 +741,8 @@ fn paintSmoke(context: ?*anyopaque, pixels: [*c]u32, raw: ?*anyopaque) callconv(
     const palette = ui.theme.shellPalette();
     const fill = palette.popup_bg orelse palette.window_bg;
     const smoke = @import("../effects/laser.zig").coreColor(palette.accent[0..3].*);
-    const w: f32 = @floatFromInt(self.smoke_box.width);
-    const h: f32 = @floatFromInt(self.smoke_box.height);
+    const w: f32 = @floatFromInt(width);
+    const h: f32 = @floatFromInt(height);
     const g = material.geometry(.{ .x = 0, .y = 0, .w = w, .h = h }, palette.popup_radius * factor, look, fill[0..3].*, smoke, 0, 1) orelse return false;
     mesh.* = g.mesh;
     // Geometry.enclose adds a one-pixel fringe. Map back to the body before
@@ -744,6 +751,7 @@ fn paintSmoke(context: ?*anyopaque, pixels: [*c]u32, raw: ?*anyopaque) callconv(
         v[0] = std.math.clamp((v[0] * @as(f32, @floatFromInt(g.width)) + @as(f32, @floatFromInt(g.x))) / w, 0, 1);
         v[1] = std.math.clamp((v[1] * @as(f32, @floatFromInt(g.height)) + @as(f32, @floatFromInt(g.y))) / h, 0, 1);
     }
+    if (kind == .volume) return self.volume.paintControls(pixels, raster);
     if (kind == .battery) return self.battery.paintControls(pixels);
     const menu = &self.workspace_menu;
     const old = menu.material_tint;

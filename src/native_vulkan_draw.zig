@@ -723,8 +723,22 @@ fn workspaceStrip(gpu: *Graphics, server: *c.struct_server, items: []const c.str
         if (view.surface != null or view.passive or view.mask != null or view.item.content.opacity != 1 or
             frame_clip.active(item.frame_clip) or view.buffer == null or view.buffer.*.image == null or
             item.source.x != 0 or item.source.y != 0 or item.source.dest_width != view.box.width or
-            item.source.dest_height != view.box.height or c.pixman_image_get_width(controls) != view.box.width or
-            c.pixman_image_get_height(controls) != view.box.height or !drawable(gpu, item, damage)) return null;
+            item.source.dest_height != view.box.height or !drawable(gpu, item, damage)) return null;
+        const width = c.pixman_image_get_width(controls);
+        const height = c.pixman_image_get_height(controls);
+        if (view.physical_raster) {
+            // The quad mapper uses the ordinary image's UVs. Only an
+            // uncropped, exact physical twin can replace that image.
+            const image = view.buffer.*.image;
+            const src = view.item.content.src_box;
+            if (width != item.target.width or height != item.target.height or
+                width != c.pixman_image_get_width(image) or height != c.pixman_image_get_height(image) or
+                src.x != 0 or src.y != 0 or src.width != @as(f64, @floatFromInt(width)) or
+                src.height != @as(f64, @floatFromInt(height)) or view.item.content.transform != c.WL_OUTPUT_TRANSFORM_NORMAL or
+                view.item.width != view.box.width or view.item.height != view.box.height or
+                item.source.width != @as(f64, @floatFromInt(view.box.width)) or
+                item.source.height != @as(f64, @floatFromInt(view.box.height))) return null;
+        } else if (width != view.box.width or height != view.box.height) return null;
         const input: Submission = .{ .mesh = &layer.*.mesh, .box = item.target, .owner = i, .controls = controls };
         Strip.validate(input) catch return null;
         if (gpu.popup_strip == null) gpu.buildPipeline(gpu.pass, c.SHADER_RIBBON, 0, true, &gpu.popup_strip) catch return null;

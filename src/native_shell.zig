@@ -247,13 +247,18 @@ const Shell = struct {
             const previous_core = self.smoke.mesh.core_color;
             self.releaseControls();
             self.smoke_retired = false;
-            if (raster == null and panel.paint_smoke != null and menu.width == panel.menu_width and
-                menu.height == panel.menu_height and menu.width > 0 and menu.height > 0 and
-                // Battery's largest body includes its failure row and 16px tail.
-                menu.width <= 368 and menu.height <= 530)
+            const ink = raster orelse Raster{ .width = menu.width, .height = menu.height, .scale = 1 };
+            // Volume fits 388 x 739 logical units including media and the
+            // caret. Cap the second image at 2x, never downsample to fit.
+            const fits = if (raster != null)
+                menu.width <= 388 and menu.height <= 739 and ink.width <= 776 and ink.height <= 1478
+            else
+                menu.width <= 368 and menu.height <= 530;
+            if (panel.paint_smoke != null and panel.menu_physical_raster == (raster != null) and fits and
+                menu.width == panel.menu_width and menu.height == panel.menu_height and menu.width > 0 and menu.height > 0)
             {
-                if (c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, menu.width, menu.height, null, 0)) |image| {
-                    if (panel.paint_smoke.?(panel.smoke_context, c.pixman_image_get_data(image), &self.smoke.mesh)) {
+                if (c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, ink.width, ink.height, null, 0)) |image| {
+                    if (panel.paint_smoke.?(panel.smoke_context, c.pixman_image_get_data(image), &self.smoke.mesh, ink.width, ink.height, ink.scale)) {
                         self.smoke.context = self;
                         self.smoke.notify = smokeEvent;
                         self.smoke.controls = image;
