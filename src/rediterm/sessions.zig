@@ -26,6 +26,7 @@ pub const Tab = struct {
     session: ?*tc.FT = null,
     failure: ?[]const u8 = null,
     hold: bool = false,
+    exit_title: [320:0]u8 = @splat(0),
     launch_directory: ?[:0]u8 = null,
     fixed_title: ?[:0]const u8 = null,
     title: [256:0]u8 = @splat(0),
@@ -45,9 +46,24 @@ pub const Tab = struct {
     }
 
     pub fn name(self: *const Tab) [:0]const u8 {
+        if (self.exit_title[0] != 0) return std.mem.sliceTo(&self.exit_title, 0);
         if (self.fixed_title) |title| return title;
         const title = std.mem.sliceTo(&self.title, 0);
         return if (title.len > 0) title else "RediTerm";
+    }
+
+    /// Prefix the original title so the status remains visible even in narrow
+    /// tabs, without covering the final output or changing the grid.
+    fn showExit(self: *Tab, session: *tc.FT) bool {
+        if (!self.hold or !tc.ft_exited(session) or self.exit_title[0] != 0) return false;
+        const title = self.name();
+        const prefix = std.fmt.bufPrint(&self.exit_title, "{s} ({d}) · ", .{
+            @import("i18n").tr("Exited"), tc.ft_exit_status(session),
+        }) catch return false;
+        var len = @min(self.exit_title.len - prefix.len, title.len);
+        while (len > 0 and !std.unicode.utf8ValidateSlice(title[0..len])) len -= 1;
+        @memcpy(self.exit_title[prefix.len..][0..len], title[0..len]);
+        return true;
     }
 
     /// The shell's OSC 0/2 title, cut to whole UTF-8 characters.
@@ -397,7 +413,8 @@ pub fn pollReady(self: *App, fds: []const c.struct_pollfd) void {
             self.dirty = true;
             if (self.find_open) self.find_stale = true;
         }
-        if (tab.refreshTitle(session)) self.damageStrip();
+        const changed = tab.refreshTitle(session);
+        if (tab.showExit(session) or changed) self.damageStrip();
     }
     const phase = ui.widgets.progress_ring.frame(now);
     if (self.spinner_phase != phase) {
