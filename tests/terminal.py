@@ -700,6 +700,7 @@ def main():
                              f"Terminal did not save the {mode} color scheme")
 
                     def shows_scheme():
+                        shot.unlink(missing_ok=True)
                         ipc.screenshot(path=str(shot), window_id=win["id"])
                         with Image.open(shot) as image:
                             return dict((sample, count) for count, sample in
