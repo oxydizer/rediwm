@@ -10,10 +10,6 @@ pub const View = struct {
     vulkan: Evidence,
 };
 
-pub fn launcherControlled(backend: []const u8) bool {
-    return std.mem.eql(u8, backend, "native");
-}
-
 pub fn resolve(launcher_controlled: bool, active_vulkan: bool, reported_available: bool, saved: Choice) View {
     if (launcher_controlled) {
         return .{
@@ -27,13 +23,6 @@ pub fn resolve(launcher_controlled: bool, active_vulkan: bool, reported_availabl
         .editable = true,
         .vulkan = if (reported_available) .available else .unavailable,
     };
-}
-
-test "only the native diagnostics backend uses launcher control" {
-    try std.testing.expect(launcherControlled("native"));
-    try std.testing.expect(!launcherControlled("drm"));
-    try std.testing.expect(!launcherControlled("wayland"));
-    try std.testing.expect(!launcherControlled(""));
 }
 
 test "native renderer is current and read-only, not the saved Classic preference" {

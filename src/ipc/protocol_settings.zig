@@ -176,8 +176,11 @@ pub const State = struct {
     xwayland_scale_pending: ?f64 = null,
     renderer: Renderer = .gles2,
     renderer_fallback: bool = false,
-    /// `WLR_RENDERER` overrides the saved setting.
+    /// `WLR_RENDERER` overrides the saved Classic setting.
     renderer_forced: bool = false,
+    /// The native session launcher selects an executable, not a saved preference.
+    /// This is ordinary Settings state, independent of optional diagnostics.
+    renderer_launcher_controlled: bool = false,
     /// Experimental, explicitly enabled ABI1 client coast on a physical Clint seat.
     touchpad_client_momentum: bool = false,
     vulkan_available: bool = false,

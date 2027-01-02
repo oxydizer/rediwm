@@ -5,7 +5,6 @@ const ui = @import("ui");
 const i18n = @import("i18n");
 const panel = @import("../panel.zig");
 const Backend = @import("config").types.RenderingBackend;
-const State = @import("../../ipc/protocol_settings.zig").State;
 const rendering_policy = @import("rendering_policy.zig");
 const Widget = ui.layout.Widget;
 
@@ -17,7 +16,7 @@ pub const Section = struct {
     pub fn build(self: *Section, cc: *panel.ControlCenter) void {
         self.cc = cc;
         const server = cc.server;
-        const native = launcherControlled(&server.state);
+        const native = server.state.renderer_launcher_controlled;
         const active_vulkan = server.state.renderer == .vulkan;
         const saved: rendering_policy.Choice = switch (server.config.compositor.renderer) {
             .auto => .auto,
@@ -60,7 +59,7 @@ pub const Section = struct {
     fn status(self: *const Section) []const u8 {
         const server = self.cc.server;
         const setting = server.config.compositor.renderer;
-        if (launcherControlled(&server.state)) return i18n.tr("The native session launcher selects the renderer.");
+        if (server.state.renderer_launcher_controlled) return i18n.tr("The native session launcher selects the renderer.");
         if (server.state.renderer_fallback and setting != .gles2)
             return i18n.tr("Vulkan didn't start, so OpenGL ES 2.0 is in use.");
         if (server.state.renderer_forced) {
@@ -76,7 +75,7 @@ pub const Section = struct {
 
     fn changed(owner: ?*anyopaque, index: usize) void {
         const self: *Section = @ptrCast(@alignCast(owner.?));
-        if (launcherControlled(&self.cc.server.state)) return;
+        if (self.cc.server.state.renderer_launcher_controlled) return;
         if (index >= self.list.rows.len or self.list.rows[index].kind.row.state == .disabled) return;
         const setting: Backend = @fromBackingInt(@intCast(index));
         const server = self.cc.server;
@@ -84,11 +83,6 @@ pub const Section = struct {
             renderingSaved(server, err);
     }
 };
-
-fn launcherControlled(state: *const State) bool {
-    const diagnostics = state.diagnostics orelse return false;
-    return rendering_policy.launcherControlled(diagnostics.backend);
-}
 
 fn renderingSaved(server: *Server, result: anyerror!void) void {
     if (result) |_| {} else |err| {

@@ -214,6 +214,7 @@ fn state(context: *anyopaque, a: A) !settings.State {
         .diagnostics = .{ .backend = "native", .renderer = @import("native_options").renderer_name },
         // The build decides here, not the saved setting.
         .renderer_forced = true,
+        .renderer_launcher_controlled = true,
         .key_repeat_delay = @intCast(@min(input.key_repeat_delay, std.math.maxInt(i32))),
         .key_repeat_rate = @intCast(@min(input.key_repeat_rate, std.math.maxInt(i32))),
         .cursor_theme = @import("native_session.zig").cursorSelection(self.env, if (self.preferences) |*prefs| prefs else null).name,
