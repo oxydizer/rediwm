@@ -229,12 +229,12 @@ test-gles: $(out)/gles.zig $(out)/sector-validate-test.o
 	zig test $(ZIG_FLAGS) ../native_upload_probe.zig
 	zig test $(ZIG_FLAGS) ../native_client_sampling.zig
 
-$(out)/vulkan.zig: $(out)/seat.zig $(out)/linux-dmabuf-client.h $(out)/linux-dmabuf-server.h $(out)/syncobj-server.h sync.h ../vk/dma_layout.h ../vk/pipeline_build.h ../scene_quad.h $(out)/shader_modules.h
-	zig translate-c -lc -DREDIWM_NATIVE_GPU=1 -DREDIWM_NATIVE_VULKAN=1 $(shell pkg-config --cflags wayland-server wayland-client pixman-1 libdrm gbm vulkan) -I$(out) bindings.h > $@
+$(out)/vulkan.zig: vulkan_replay.h ../ribbon.h $(out)/seat.zig $(out)/linux-dmabuf-client.h $(out)/linux-dmabuf-server.h $(out)/syncobj-server.h sync.h ../vk/dma_layout.h ../vk/pipeline_build.h ../scene_quad.h $(out)/shader_modules.h
+	zig translate-c -lc -DREDIWM_NATIVE_GPU=1 -DREDIWM_NATIVE_VULKAN=1 $(shell pkg-config --cflags wayland-server wayland-client pixman-1 libdrm gbm vulkan) -I$(out) vulkan_replay.h > $@
 
 .PHONY: test-vulkan
 test-vulkan: $(out)/vulkan.zig $(out)/sector-validate-test.o
-	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene --dep platform --dep desktop_model -Mroot=../native_vulkan.zig -Mnative_scene=$< -Mplatform=../platform/mod.zig -femit-bin=$(out)/vulkan-test.o -Mdesktop_model=../desktop_model/mod.zig
+	zig build-obj -fcompiler-rt $(ZIG_FLAGS) -lc --dep native_scene --dep platform --dep desktop_model -Mroot=../native_vulkan_replay.zig -Mnative_scene=$< -Mplatform=../platform/mod.zig -femit-bin=$(out)/vulkan-test.o -Mdesktop_model=../desktop_model/mod.zig
 	zig test $(ZIG_FLAGS) -lc --dep native_scene --dep desktop_model -Mroot=../../tests/native_scene/vulkan.zig -Mnative_scene=$< $(out)/vulkan-test.o $(out)/sector-validate-test.o $(shell pkg-config --libs wayland-client wayland-server pixman-1) -lm -Mdesktop_model=../desktop_model/mod.zig
 
 # Unlike the recordings above, these draw on the installed driver.
