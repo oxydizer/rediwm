@@ -14,6 +14,21 @@ preset: ribbon.Preset,
 last_ms: ?u64 = null,
 released: bool = false,
 
+// Translate the shared mesh explicitly; Zig does not permit bit-casting
+// between these extern structs.
+fn nativeMesh(mesh: ribbon.Mesh) c.struct_rediwm_ribbon {
+    return .{
+        .count = mesh.count,
+        .vertices = mesh.vertices,
+        .color = mesh.color,
+        .core_color = mesh.core_color,
+        .edge = mesh.edge,
+        .fade = mesh.fade,
+        .motion = mesh.motion,
+        .collapse = mesh.collapse,
+    };
+}
+
 fn begin(grab: *const c.struct_grab, cfg: effects.Config) ?Move {
     if (!grab.interactive or grab.edges != 0 or grab.peer != null or grab.divider or grab.paired or
         grab.arrange or grab.grid_id != 0 or grab.rim_button != 0 or grab.restore_mode or
@@ -150,7 +165,7 @@ pub const Live = struct {
         self.layer = .{
             .map_id = id, .layout = self.layout,
             .tree_x = s.tree.*.node.x, .tree_y = s.tree.*.node.y,
-            .box = pixels, .mesh = @bitCast(geo.mesh),
+            .box = pixels, .mesh = nativeMesh(geo.mesh),
         };
         server.move_perimeter = &self.layer;
         return true;
@@ -195,6 +210,16 @@ test "native move perimeter follows actual translation and retires without corne
     try expect(first.x < 0 and first.y < 0 and first.width > frame.width and first.height > frame.height);
     try expect(first.mesh.count == 74 and @import("native_perimeter.zig").valid(&first.mesh));
     try expect(first.mesh.color[3] == move.preset.opacity);
+    const native = nativeMesh(first.mesh);
+    try expect(@import("native_perimeter.zig").valid(&native));
+    try std.testing.expectEqualDeep(first.mesh.vertices, native.vertices);
+    try std.testing.expectEqualDeep(first.mesh.color, native.color);
+    try std.testing.expectEqualDeep(first.mesh.core_color, native.core_color);
+    try std.testing.expectEqualDeep(first.mesh.fade, native.fade);
+    try std.testing.expectEqualDeep(first.mesh.motion, native.motion);
+    try std.testing.expectEqual(first.mesh.collapse, native.collapse);
+    try std.testing.expectEqual(first.mesh.count, native.count);
+
     move.released = true;
     frame.y += 5;
     const half = move.sample(frame, 12, 1.25, 245).?;
