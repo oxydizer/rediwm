@@ -14,6 +14,7 @@ const a = std.heap.c_allocator;
 const icons = @import("../icon_service.zig");
 const applications = @import("../start_menu/applications.zig");
 const Bar = @This();
+const material = @import("../effects/popup_material.zig");
 pub const start_id = std.math.maxInt(u64);
 pub const capture_id = start_id - 1;
 pub const notice_id = start_id - 2;
@@ -105,6 +106,15 @@ scratch: std.ArrayList(u32) = .empty,
 strings: std.heap.ArenaAllocator = .init(a),
 revision: ?u64 = null,
 dirty: bool = true,
+configured_material: ?material.Look = null,
+configured_popup: ?material.Look = null,
+configured_smoke: ?material.Look = null,
+smoke_speed: f32 = 0,
+workspace_smoke: ?material.Look = null,
+smoke_owner: Menu = .none,
+smoke_box: Box = .{},
+popup_backdrop: native.struct_native_backdrop = .{},
+active_material: ?material.Look = null,
 hover: u64 = 0,
 pressed: u64 = 0,
 /// A held chip. It clicks unless the pointer traveled; then it moves.
@@ -170,6 +180,7 @@ pub fn init(self: *Bar, io: std.Io, env: std.process.Environ, prefs: ?*const con
 /// The taskbar's part of the config, at the start and after each save.
 pub fn applyPreferences(self: *Bar, loaded: *const config.loader.Config) void {
     ui.anim.applySettings(loaded.animations);
+    self.configureMaterial(loaded.compositor);
     self.sections = loaded.compositor.taskbar_items;
     self.position = loaded.compositor.taskbar_position;
     self.alignment = loaded.compositor.taskbar_alignment;
@@ -469,6 +480,8 @@ pub fn menuVisible(self: *const Bar) bool {
 pub fn menuPhysicalRaster(self: *const Bar) bool {
     return switch (self.activeMenu()) {
         .start, .notices, .emoji, .volume, .window_menu, .picker => true,
+        .calendar => self.smoke_owner == .calendar,
+        .transfers => self.smoke_owner == .transfers,
         .none => self.notices.visible(),
         else => false,
     };
@@ -479,6 +492,8 @@ pub fn menuPaintPhysical(self: *Bar, pixels: [*c]u32, width: i32, height: i32, s
         .start => self.start.paintAtScale(pixels, width, height, scale),
         .emoji => self.emoji.paintAtScale(pixels, width, height, scale),
         .volume => self.volume.paintAtScale(pixels, width, height, scale),
+        .calendar => self.calendar.paintAtScale(pixels, width, height, scale),
+        .transfers => self.transfers.paintAtScale(self.transfer_model orelse return false, pixels, width, height, scale),
         .window_menu => self.window_menu.paintAtScale(pixels, width, height, scale),
         .picker => self.picker.paintAtScale(pixels, width, height, scale),
         .notices, .none => self.notices.paintAtScale(pixels, width, height, scale),
@@ -561,6 +576,7 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
         self.dirty = true;
     }
     if (self.window_menu.open and !self.window_menu.valid(server)) self.dismiss();
+    self.syncMaterial(result.panel_material);
     if (self.window_menu.open and self.window_menu.frosted != result.backdrops) {
         self.window_menu.frosted = result.backdrops;
         self.dirty = true;
@@ -619,10 +635,21 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
         self.dirty = true;
     }
     if (self.dirty) self.arrange();
+    self.syncPopup(result.panel_material);
+    self.syncSmoke(switch (self.activeMenu()) {
+        .calendar, .transfers, .emoji => result.single_head_smoke,
+        else => result.workspace_smoke,
+    });
     result.* = .{ .x = self.box.x, .y = self.box.y, .width = self.box.width, .height = self.box.height, .work_x = self.work.x, .work_y = self.work.y, .work_width = self.work.width, .work_height = self.work.height, .desktop_gone = gone };
     const tip = if (self.activeMenu() == .start) self.start.tip else Box{};
     const frame = self.slide.step(self.activeMenu(), self.menuBox(), tip, self.menuBox().width > 0, self.position, ui.anim.nowMs(), delay);
     const menu = frame.box;
+    if (self.workspace_smoke != null and !frame.retained) {
+        if (ui.anim.enabled() and !ui.anim.reducedMotion() and !ui.anim.clockOverridden())
+            result.smoke_speed = self.smoke_speed;
+        result.smoke_context = self;
+        result.paint_smoke = paintSmokeRaster;
+    }
     result.menu_dx = frame.offset[0];
     result.menu_dy = frame.offset[1];
     result.menu_fade = frame.fade;
@@ -636,9 +663,135 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
     result.menu_width = menu.width;
     result.menu_height = menu.height;
     result.menu_physical_raster = self.menuPhysicalRaster();
-    if (self.activeMenu() == .window_menu) result.menu_backdrop = self.window_menu.backdrop();
+    result.menu_backdrop = if (self.activeMenu() == .window_menu) self.window_menu.backdrop() else self.popup_backdrop;
+    result.panel_backdrop = self.panelBackdrop();
     result.repaint_detail = detail;
     return self.dirty;
+}
+
+fn configureMaterial(self: *Bar, prefs: config.loader.CompositorConfig) void {
+    self.configured_material = material.resolveTaskbar(prefs, true);
+    self.configured_smoke = if (prefs.popup_material == .smoke) material.resolve(prefs, true, true) else null;
+    self.smoke_speed = if (self.configured_smoke != null and self.configured_smoke.?.moving)
+        std.math.clamp(prefs.projection_drift_speed, 0.2, 2)
+    else
+        0;
+    self.configured_popup = if (prefs.popup_material == .smoke) null else material.resolve(prefs, true, false);
+}
+
+// Only single rounded bodies. Tails, retained slides, the fixed window menu,
+// picker and notification previews have separate background ownership.
+fn syncPopup(self: *Bar, available: bool) void {
+    const menu = self.activeMenu();
+    const look = if (available and !self.capturing and !self.picker.retiring) self.configured_popup else null;
+    const tint = if (look) |style| style.tint else null;
+    var next: native.struct_native_backdrop = .{};
+    inline for (.{ Menu.workspace_menu, Menu.sources, Menu.notices }) |kind| {
+        const popup = &@field(self, @tagName(kind));
+        const selected = menu == kind and popup.box.width > 0 and popup.box.height > 0;
+        const wanted = if (selected) tint else null;
+        if (popup.material_tint != wanted) {
+            popup.material_tint = wanted;
+            self.dirty = true;
+        }
+        if (selected) {
+            if (look) |style| {
+                if (style.blur > 0) {
+                    const palette = ui.theme.shellPalette();
+                    const radius = if (kind == .sources) palette.calendar_radius else palette.popup_radius;
+                    next = .{ .sigma = style.blur, .saturation = material.blur_saturation, .radius = radius * popup.factor };
+                }
+            }
+        }
+    }
+    if (!std.meta.eql(next, self.popup_backdrop)) {
+        self.popup_backdrop = next;
+        self.dirty = true;
+    }
+}
+
+fn syncSmoke(self: *Bar, available: bool) void {
+    const menu = self.activeMenu();
+    const wanted = if (available and !self.capturing and !self.picker.retiring and
+        (menu == .workspace_menu or menu == .battery or menu == .volume or
+        (menu == .calendar and self.calendar.supportsSmoke()) or
+        (menu == .emoji and self.emoji.supportsSmoke()) or
+        (menu == .transfers and self.transfer_model != null and self.transfers.supportsSmoke(self.transfer_model.?, self.transfer_epoch)))) self.configured_smoke else null;
+    const owner = if (wanted != null) menu else Menu.none;
+    const box = if (wanted != null) self.menuBox() else Box{};
+    if (self.smoke_owner == owner and std.meta.eql(self.smoke_box, box) and
+        std.meta.eql(self.workspace_smoke, wanted)) return;
+    self.smoke_owner = owner;
+    self.smoke_box = box;
+    self.workspace_smoke = wanted;
+    self.dirty = true;
+}
+
+// The ordinary menu stays intact for capture, CPU and renderer fallback.
+// Only the extra controls image omits the body. Both are immutable uploads.
+fn paintSmoke(self: *Bar, pixels: [*c]u32, raw: ?*anyopaque) bool {
+    return paintSmokeRaster(self, pixels, raw, self.smoke_box.width, self.smoke_box.height, 1);
+}
+
+fn paintSmokeRaster(context: ?*anyopaque, pixels: [*c]u32, raw: ?*anyopaque, width: c_int, height: c_int, density: f32) callconv(.c) bool {
+    const self: *Bar = @ptrCast(@alignCast(context orelse return false));
+    const mesh: *@import("../effects/ribbon.zig").Mesh = @ptrCast(@alignCast(raw orelse return false));
+    const look = self.workspace_smoke orelse return false;
+    const kind = self.activeMenu();
+    if (kind != self.smoke_owner or self.capturing or self.picker.retiring or
+        !std.meta.eql(self.menuBox(), self.smoke_box)) return false;
+    if (kind != .volume and kind != .calendar and kind != .transfers and kind != .emoji and (width != self.smoke_box.width or height != self.smoke_box.height or density != 1)) return false;
+    const raster = @import("../shell_surface_geometry.zig").Raster.atDensity(width, height, density) orelse return false;
+    const factor = switch (kind) {
+        .volume => self.volume.factor * density,
+        .calendar => self.calendar.factor * density,
+        .transfers => self.transfers.factor * density,
+        .emoji => if (self.emoji.supportsSmoke()) density else return false,
+        .workspace_menu => self.workspace_menu.factor,
+        .battery => self.battery.factor,
+        else => return false,
+    };
+    const palette = ui.theme.shellPalette();
+    const fill = if (kind == .emoji) self.emoji.root.?.kind.rect.color else palette.popup_bg orelse palette.window_bg;
+    const radius = if (kind == .emoji) self.emoji.root.?.kind.rect.radius else palette.popup_radius;
+    const smoke = @import("../effects/laser.zig").coreColor(palette.accent[0..3].*);
+    const w: f32 = @floatFromInt(width);
+    const h: f32 = @floatFromInt(height);
+    const g = material.geometry(.{ .x = 0, .y = 0, .w = w, .h = h }, radius * factor, look, fill[0..3].*, smoke, 0, 1) orelse return false;
+    mesh.* = g.mesh;
+    // Geometry.enclose adds a one-pixel fringe. Map back to the body before
+    // applying the head's actual (independently rounded) physical extent.
+    for (mesh.vertices[0..mesh.count]) |*v| {
+        v[0] = std.math.clamp((v[0] * @as(f32, @floatFromInt(g.width)) + @as(f32, @floatFromInt(g.x))) / w, 0, 1);
+        v[1] = std.math.clamp((v[1] * @as(f32, @floatFromInt(g.height)) + @as(f32, @floatFromInt(g.y))) / h, 0, 1);
+    }
+    if (kind == .emoji) return self.emoji.paintControls(pixels, raster);
+    if (kind == .volume) return self.volume.paintControls(pixels, raster);
+    if (kind == .calendar) return self.calendar.paintControls(pixels, raster);
+    if (kind == .transfers) return self.transfers.paintControls(self.transfer_model orelse return false, self.transfer_epoch, pixels, raster);
+    if (kind == .battery) return self.battery.paintControls(pixels);
+    const menu = &self.workspace_menu;
+    const old = menu.material_tint;
+    defer menu.material_tint = old;
+    menu.material_tint = 0;
+    return menu.paint(pixels);
+}
+
+fn syncMaterial(self: *Bar, available: bool) void {
+    const wanted = if (available) self.configured_material else null;
+    if (std.meta.eql(wanted, self.active_material)) return;
+    self.active_material = wanted;
+    self.dirty = true;
+}
+
+fn panelBackdrop(self: *const Bar) native.struct_native_backdrop {
+    const look = self.active_material orelse return .{};
+    if (look.blur <= 0) return .{};
+    return .{
+        .sigma = look.blur,
+        .saturation = material.blur_saturation,
+        .radius = @import("shape.zig").effectiveRadius(ui.theme.global.taskbar_radius, @min(self.box.width, self.box.height)),
+    };
 }
 
 const bar_paint = @import("native_bar_paint.zig");
@@ -659,4 +812,348 @@ pub const snapshot = bar_inspection.snapshot;
 
 test {
     _ = @import("native_tests.zig");
+    _ = @import("../native_workspace_drift.zig");
+}
+
+test "native taskbar raster frost follows Classic and retires on capability loss" {
+    var bar: Bar = .{ .box = .{ .width = 64, .height = 24 }, .dirty = false };
+    var prefs: config.loader.CompositorConfig = .{};
+    bar.configureMaterial(prefs);
+    bar.syncMaterial(true);
+    try std.testing.expect(!bar.dirty and bar.active_material == null);
+    prefs.taskbar_material_enabled = true;
+    prefs.taskbar_material = .frosted;
+    prefs.taskbar_material_intensity = 0.5;
+    bar.configureMaterial(prefs);
+    bar.syncMaterial(false);
+    try std.testing.expect(!bar.dirty and bar.panelBackdrop().sigma == 0);
+    bar.syncMaterial(true);
+    const look = material.resolveTaskbar(prefs, true).?;
+    try std.testing.expect(bar.dirty and bar.panelBackdrop().sigma == look.blur);
+    try std.testing.expectEqual(material.blur_saturation, bar.panelBackdrop().saturation);
+    var strip: StripPaint = .{
+        .look = .{ .width = 64, .height = 24, .radius = 4, .outline = 1, .flush = false, .top = false },
+        .start = .{}, .logo = null, .sample = .{ .hover = 0, .open_amt = 0 },
+        .capture = .{}, .capture_hover = 0, .capture_press = 1,
+        .tint = bar.active_material.?.tint,
+    };
+    var pixels: [64 * 24]u32 = undefined;
+    strip.render(&pixels, 64, 24, true);
+    var expected = @import("types.zig").Color.bar_fill();
+    expected.a = look.tint;
+    try std.testing.expectEqual(expected.argb(), pixels[12 * 64 + 32]);
+    try std.testing.expectEqual(@as(u32, 0), pixels[0]);
+    bar.dirty = false;
+    bar.syncMaterial(true);
+    try std.testing.expect(!bar.dirty);
+    bar.syncMaterial(false);
+    try std.testing.expect(bar.dirty and bar.active_material == null and bar.panelBackdrop().sigma == 0);
+    strip.tint = null;
+    strip.render(&pixels, 64, 24, true);
+    try std.testing.expectEqual(@import("types.zig").Color.bar_fill().argb(), pixels[12 * 64 + 32]);
+
+    // Reload clear without changing layout. Keep the foreground and outline,
+    // omit the strip fill entirely and never schedule a blur for clear.
+    prefs.taskbar_material = .clear;
+    bar.configureMaterial(prefs);
+    bar.dirty = false;
+    bar.syncMaterial(true);
+    try std.testing.expect(bar.dirty and bar.active_material.?.tint == 0);
+    try std.testing.expectEqualDeep(native.struct_native_backdrop{}, bar.panelBackdrop());
+    strip.tint = bar.active_material.?.tint;
+    strip.look.flush = true;
+    strip.look.radius = 0;
+    strip.render(&pixels, 64, 24, true);
+    try std.testing.expectEqual(@as(u32, 0), pixels[12 * 64 + 32]);
+    try std.testing.expectEqual(@import("types.zig").Color.outline().argb(), pixels[32]);
+    bar.syncMaterial(false);
+    try std.testing.expect(bar.active_material == null);
+}
+
+test "native taskbar raster follows the linked GPU backdrop capability" {
+    const scene = @import("native_scene");
+    const backdrop = @import("../native_backdrop.zig");
+    var server: scene.struct_server = .{};
+    try std.testing.expect(!backdrop.backdrop_supported(&server));
+    try std.testing.expectEqual(!std.mem.eql(u8, @import("native_options").renderer_name, "pixman"), @hasDecl(scene, "gpu_backdrops"));
+    if (comptime @hasDecl(scene, "gpu_backdrops")) {
+        // Only the real adapter's capability flags are consulted here.
+        const Adapter = if (@import("native_options").vulkan) @import("../native_vulkan.zig") else @import("../native_gles.zig");
+        var graphics: Adapter.Graphics = .{};
+        server.graphics = @ptrCast(&graphics);
+        const head = &server.heads[0];
+        head.box.width = 800;
+        head.pixels.width = 1000;
+        var bar: Bar = .{ .box = .{ .width = 800, .height = 48 } };
+        bar.configureMaterial(.{ .taskbar_material_enabled = true, .taskbar_material = .frosted, .taskbar_material_intensity = 0.5 });
+        bar.syncMaterial(backdrop.backdrop_supported(&server));
+        const panel = bar.panelBackdrop();
+        // The shell and scene bindings are separate C translations.
+        const logical: backdrop.Backdrop = .{ .sigma = panel.sigma, .saturation = panel.saturation, .radius = panel.radius };
+        try std.testing.expectEqual(@as(f32, 20), backdrop.physical(&server, logical, head).sigma);
+        graphics.blur_failed = true;
+        try std.testing.expectEqual(@as(f32, 0), backdrop.physical(&server, logical, head).sigma);
+        bar.dirty = false;
+        bar.syncMaterial(backdrop.backdrop_supported(&server));
+        try std.testing.expect(bar.dirty and bar.active_material == null);
+        graphics.blur_failed = false;
+        graphics.disabled = true;
+        try std.testing.expect(!backdrop.backdrop_supported(&server));
+    }
+}
+
+test "native taskbar raster popup material reload, exclusion and unchanged frame" {
+    const t = std.testing;
+    var bar: Bar = .{};
+    bar.workspace_menu.show(.{ .enabled = true, .current = 1, .existing = 1 });
+    bar.workspace_menu.layout(.{ .width = 600, .height = 450 }, .{ .x = 32, .y = 450, .width = 28, .height = 32 }, .{ .enabled = true, .current = 1, .existing = 1 });
+    const box = bar.workspace_menu.box;
+    const pixels = try t.allocator.alloc(u32, @intCast(box.width * box.height));
+    defer t.allocator.free(pixels);
+    const margin = pixels.len / 2 + 4;
+    var prefs: config.loader.CompositorConfig = .{ .popup_material_enabled = true, .popup_material = .frosted, .popup_material_intensity = 0.5 };
+    bar.configureMaterial(prefs);
+    bar.syncPopup(false);
+    try t.expect(bar.menuPaint(pixels.ptr));
+    const original = pixels[margin];
+    try t.expect(bar.popup_backdrop.sigma == 0 and bar.workspace_menu.material_tint == null);
+    bar.dirty = false;
+    bar.syncPopup(true);
+    const style = material.resolve(prefs, true, false).?;
+    try t.expect(bar.dirty and bar.popup_backdrop.sigma == style.blur);
+    try t.expectEqual(ui.theme.shellPalette().popup_radius * bar.workspace_menu.factor, bar.popup_backdrop.radius);
+    try t.expect(bar.menuPaint(pixels.ptr));
+    const alpha: f32 = @floatFromInt(pixels[margin] >> 24);
+    try t.expect(@abs(alpha - 255 * style.tint) <= 1);
+    bar.dirty = false;
+    bar.syncPopup(true);
+    try t.expect(!bar.dirty);
+    bar.syncPopup(false);
+    try t.expect(bar.dirty and bar.popup_backdrop.sigma == 0 and bar.menuPaint(pixels.ptr));
+    try t.expectEqual(original, pixels[margin]);
+    prefs.popup_material = .clear;
+    bar.configureMaterial(prefs);
+    bar.syncPopup(true);
+    try t.expect(bar.popup_backdrop.sigma == 0 and bar.menuPaint(pixels.ptr));
+    try t.expectEqual(@as(u32, 0), pixels[margin]);
+    bar.capturing = true;
+    bar.syncPopup(true);
+    try t.expect(bar.workspace_menu.material_tint == null);
+    bar.capturing = false;
+    bar.window_menu.open = true;
+    bar.syncPopup(true);
+    try t.expect(bar.workspace_menu.material_tint == null);
+    bar.window_menu.open = false;
+    prefs.popup_material = .smoke;
+    bar.configureMaterial(prefs);
+    bar.syncPopup(true);
+    try t.expect(bar.popup_backdrop.sigma == 0 and bar.menuPaint(pixels.ptr));
+    try t.expectEqual(original, pixels[margin]);
+    bar.syncSmoke(true);
+    var mesh: @import("../effects/ribbon.zig").Mesh = .{};
+    try t.expect(paintSmoke(&bar, pixels.ptr, &mesh));
+    try t.expect(mesh.count >= 4 and mesh.edge == 5 and mesh.fade[1] == 0);
+    try t.expect(pixels[margin] == 0 and bar.workspace_menu.material_tint == null);
+    bar.dirty = false;
+    bar.syncSmoke(true);
+    try t.expect(!bar.dirty);
+    bar.capturing = true;
+    bar.syncSmoke(true);
+    try t.expect(bar.dirty and !paintSmoke(&bar, pixels.ptr, &mesh));
+}
+
+test "native taskbar raster battery smoke owns one cleared edge and retires on popup changes" {
+    const t = std.testing;
+    var bar: Bar = .{};
+    bar.configureMaterial(.{ .popup_material_enabled = true, .popup_material = .smoke, .popup_material_intensity = 0.5 });
+    bar.battery.state = .{ .valid = true, .percent = 60 };
+    bar.battery.show();
+    const work: Box = .{ .width = 900, .height = 650 };
+    const anchor: Box = .{ .x = 300, .y = 650, .width = 48, .height = 32 };
+    const ordinary = try t.allocator.alloc(u32, 368 * 372);
+    defer t.allocator.free(ordinary);
+    const controls = try t.allocator.alloc(u32, ordinary.len);
+    defer t.allocator.free(controls);
+    var mesh: @import("../effects/ribbon.zig").Mesh = .{};
+    for ([_]config.types.TaskbarPosition{ .bottom, .top, .left }) |position| {
+        bar.battery.layout(work, anchor, position);
+        const box = bar.menuBox();
+        try t.expect(!bar.menuPhysicalRaster() and box.width == 368);
+        try t.expect(box.height == (if (position.vertical()) @as(i32, 356) else 372));
+        bar.syncSmoke(true);
+        try t.expect(bar.menuPaint(ordinary.ptr));
+        try t.expect(paintSmoke(&bar, controls.ptr, &mesh));
+        try t.expect(mesh.edge == 5 and mesh.count >= 4);
+        const margin = 140 * 368 + 6;
+        try t.expect(ordinary[margin] != 0 and controls[margin] == 0);
+        // The border runs across the entire material, including the
+        // reserved tail row. The battery separator is still painted.
+        const bottom: usize = @intCast((box.height - 1) * box.width + 184);
+        try t.expect(controls[184] != 0 and controls[bottom] != 0 and controls[66 * 368 + 64] != 0);
+        bar.dirty = false;
+        bar.syncSmoke(true);
+        try t.expect(!bar.dirty);
+    }
+    bar.syncSmoke(false);
+    try t.expect(bar.dirty and !paintSmoke(&bar, controls.ptr, &mesh));
+    try t.expect(bar.menuPaint(controls.ptr));
+    try t.expectEqualSlices(u32, ordinary[0 .. 368 * 356], controls[0 .. 368 * 356]);
+    bar.syncSmoke(true);
+    bar.battery.layout(work, anchor, .bottom);
+    try t.expect(!paintSmoke(&bar, controls.ptr, &mesh));
+    bar.syncSmoke(true);
+    try t.expect(paintSmoke(&bar, controls.ptr, &mesh));
+    bar.battery.dismiss();
+    bar.workspace_menu.show(.{ .enabled = true, .current = 1, .existing = 1 });
+    bar.workspace_menu.layout(work, anchor, .{ .enabled = true, .current = 1, .existing = 1 });
+    try t.expect(!paintSmoke(&bar, controls.ptr, &mesh));
+    bar.dirty = false;
+    bar.syncSmoke(true);
+    try t.expect(bar.dirty and paintSmoke(&bar, controls.ptr, &mesh));
+    bar.capturing = true;
+    bar.syncSmoke(true);
+    try t.expect(!paintSmoke(&bar, controls.ptr, &mesh));
+}
+
+test "native taskbar raster calendar smoke matches physical layout and rejects stale ink" {
+    const t = std.testing;
+    var bar: Bar = .{};
+    const popup = &bar.calendar;
+    defer popup.dismiss();
+    bar.configureMaterial(.{ .popup_material_enabled = true, .popup_material = .smoke, .popup_material_intensity = 0.5 });
+    popup.show();
+    popup.year = 2026;
+    popup.month = 12;
+    const work = Box{ .width = 800, .height = 640 };
+    const anchor = Box{ .x = 0, .y = 240, .width = 40, .height = 40 };
+    popup.layout(work, anchor, .left);
+    bar.syncSmoke(true);
+    try t.expect(bar.menuPhysicalRaster());
+    const logical = popup.box;
+    const width = @divExact(logical.width * 5, 4);
+    const height = @divTrunc(logical.height * 5 + 2, 4);
+    const raster = @import("../shell_surface_geometry.zig").Raster.forMenu(logical, Box{ .width = width, .height = height }).?;
+    try t.expectEqual(@as(f32, 1.25), raster.scale);
+    const size: usize = @intCast(width * height);
+    const pixels = try t.allocator.alloc(u32, size + 1);
+    defer t.allocator.free(pixels);
+    pixels[size] = 0x12345678;
+    var mesh: @import("../effects/ribbon.zig").Mesh = .{};
+    try t.expect(bar.menuPaintPhysical(pixels.ptr, width, height, raster.scale));
+    try t.expect(!paintSmokeRaster(&bar, pixels.ptr, &mesh, width - 1, height, raster.scale));
+    const nav = @import("../calendar_controls.zig").Control.next_month.rect();
+    _ = popup.motion(@as(f64, @floatFromInt(logical.x)) + (nav.x + 10) * popup.factor,
+        @as(f64, @floatFromInt(logical.y)) + (nav.y + 10) * popup.factor, true);
+    popup.button(true);
+    try t.expect(bar.menuPaintPhysical(pixels.ptr, width, height, raster.scale));
+    try t.expect(paintSmokeRaster(&bar, pixels.ptr, &mesh, width, height, raster.scale));
+    try t.expect(mesh.edge == 5 and mesh.count >= 4 and pixels[size] == 0x12345678);
+    try t.expect(pixels[200 * 460 + 6] == 0);
+    try t.expectEqualDeep(logical, popup.box);
+    bar.smoke_owner = .volume;
+    try t.expect(!paintSmokeRaster(&bar, pixels.ptr, &mesh, width, height, raster.scale));
+    bar.smoke_owner = .calendar;
+    popup.button(false);
+    try t.expect(popup.month == 1 and popup.year == 2027);
+    try t.expect(!paintSmokeRaster(&bar, pixels.ptr, &mesh, width, height, raster.scale));
+    popup.layout(work, anchor, .left);
+    bar.syncSmoke(false);
+    try t.expect(!bar.menuPhysicalRaster() and bar.menuPaint(pixels.ptr));
+    try t.expect(!paintSmokeRaster(&bar, pixels.ptr, &mesh, width, height, raster.scale));
+}
+
+test "native taskbar raster transfers smoke keeps logical hits and requires current physical ink" {
+    const t = std.testing;
+    var bar: Bar = .{};
+    const popup = &bar.transfers;
+    const model = try t.allocator.create(@import("../transfers/model.zig").Model);
+    defer t.allocator.destroy(model);
+    model.* = .{};
+    try t.expect(try model.applyLine(t.allocator, "{\"version\":1,\"event\":\"snapshot\",\"sequence\":1,\"jobs\":[{\"id\":17,\"kind\":\"copy\",\"state\":\"running\",\"label\":\"a.iso\",\"destination\":\"/tmp\",\"completed_bytes\":20,\"total_bytes\":100}]}"));
+    bar.applyTransfers(model, 9);
+    bar.configureMaterial(.{ .popup_material_enabled = true, .popup_material = .smoke, .popup_material_intensity = 0.5 });
+    popup.show(model, 9);
+    popup.layout(.{ .width = 960, .height = 640 }, .{ .width = 40, .height = 40 }, .left, model, 9);
+    bar.syncSmoke(true);
+    try t.expect(bar.menuPhysicalRaster() and popup.box.width == 400);
+    const height = @divTrunc(popup.box.height * 5 + 3, 4);
+    const size: usize = @intCast(500 * height);
+    const pixels = try t.allocator.alloc(u32, size + 1);
+    defer t.allocator.free(pixels);
+    pixels[size] = 0x12345678;
+    try t.expect(bar.menuPaint(pixels.ptr) and popup.hit_count > 0);
+    const first = popup.hits[0];
+    const hits = popup.hit_count;
+    try t.expect(bar.menuPaintPhysical(pixels.ptr, 500, height, 1.25));
+    var mesh: @import("../effects/ribbon.zig").Mesh = .{};
+    try t.expect(!paintSmokeRaster(&bar, pixels.ptr, &mesh, 499, height, 1.25));
+    try t.expect(paintSmokeRaster(&bar, pixels.ptr, &mesh, 500, height, 1.25));
+    try t.expect(mesh.edge == 5 and mesh.count >= 4 and pixels[size] == 0x12345678);
+    try t.expectEqual(hits, popup.hit_count);
+    try t.expectEqualDeep(first, popup.hits[0]);
+    popup.box.x += 1;
+    try t.expect(!paintSmokeRaster(&bar, pixels.ptr, &mesh, 500, height, 1.25));
+    popup.box.x -= 1;
+    model.revision += 1;
+    try t.expect(!paintSmokeRaster(&bar, pixels.ptr, &mesh, 500, height, 1.25));
+    try t.expect(bar.menuPaintPhysical(pixels.ptr, 500, height, 1.25));
+    bar.applyTransfers(model, 10);
+    try t.expect(!paintSmokeRaster(&bar, pixels.ptr, &mesh, 500, height, 1.25));
+    bar.syncSmoke(true);
+    try t.expect(!bar.menuPhysicalRaster() and bar.menuPaint(pixels.ptr));
+}
+
+test "native taskbar raster emoji smoke preserves search at 125 percent and rejects stale ink" {
+    const t = std.testing;
+    ui.anim.setNowMs(1000);
+    defer ui.anim.setNowMs(null);
+    var bar: Bar = .{};
+    defer bar.deinit();
+    bar.configureMaterial(.{ .popup_material_enabled = true, .popup_material = .smoke, .popup_material_intensity = 0.5 });
+    const popup = &bar.emoji;
+    const output = Box{ .x = 17, .y = 25, .width = 820, .height = 640 };
+    popup.show();
+    popup.layout(output);
+    popup.key(@import("c_gfx").XKB_KEY_g, "grinning face", false, false);
+    popup.layout(output);
+    try t.expect(popup.dispatch.setPreedit("x", 1));
+    bar.syncSmoke(true);
+    try t.expect(bar.smoke_owner == .emoji);
+    const size = 650 * 688;
+    const pixels = try t.allocator.alloc(u32, size + 1);
+    defer t.allocator.free(pixels);
+    pixels[size] = 0x12345678;
+    try t.expect(bar.menuPaintPhysical(pixels.ptr, 650, 688, 1.25));
+    const focus = popup.dispatch.focused orelse return error.TestUnexpectedResult;
+    const epoch = popup.ime_epoch;
+    const caret = popup.dispatch.caret.place;
+    const selected = popup.emoji_picker.selected;
+    var mesh: @import("../effects/ribbon.zig").Mesh = .{};
+    try t.expect(!paintSmokeRaster(&bar, pixels.ptr, &mesh, 650, 687, 1.25));
+    try t.expect(paintSmokeRaster(&bar, pixels.ptr, &mesh, 650, 688, 1.25));
+    try t.expect(mesh.edge == 5 and mesh.count >= 4 and pixels[size] == 0x12345678);
+    var clear: usize = 0;
+    for (pixels[0..size]) |pixel| {
+        if (pixel == 0) clear += 1;
+    }
+    try t.expect(clear > size / 20 and clear < size);
+    try t.expectEqual(@as(f32, 1.25), popup.root.?.measured_scale);
+    try t.expect(popup.dispatch.focused == focus and popup.ime_epoch == epoch);
+    try t.expectEqualDeep(caret, popup.dispatch.caret.place);
+    try t.expectEqualStrings("x", popup.dispatch.preedit.text());
+    try t.expectEqualStrings("grinning face", popup.emoji_picker.text());
+    try t.expectEqual(selected, popup.emoji_picker.selected);
+    popup.box.x += 1;
+    try t.expect(!paintSmokeRaster(&bar, pixels.ptr, &mesh, 650, 688, 1.25));
+    popup.box.x -= 1;
+    bar.capturing = true;
+    try t.expect(!paintSmokeRaster(&bar, pixels.ptr, &mesh, 650, 688, 1.25));
+    bar.capturing = false;
+    popup.dismiss();
+    popup.show();
+    popup.layout(output);
+    try t.expect(!paintSmokeRaster(&bar, pixels.ptr, &mesh, 650, 688, 1.25));
+    popup.layout(.{ .width = 400, .height = 480 });
+    bar.syncSmoke(true);
+    try t.expect(bar.smoke_owner == .none and bar.menuPhysicalRaster());
 }

@@ -28,7 +28,9 @@ comptime {
     _ = windows;
 }
 
+const move_supported = installed and @hasDecl(c, "vulkan_start");
 const Shell = struct {
+    perimeter: if (move_supported) @import("native_move_glow.zig").Live else void = if (move_supported) .{} else {},
     server: *Server,
     host: *const Host,
     view: View = .{},
@@ -67,6 +69,9 @@ const Shell = struct {
     prompt_dirty: bool = false,
     foreign_revision: u64 = 0,
     panel_visible: bool = false,
+    smoke: c.struct_workspace_smoke = .{},
+    drift: @import("native_workspace_drift.zig") = .{},
+    smoke_retired: bool = false,
     menu_retired: bool = false,
     menu_tip_visible: bool = false,
     panel_raster: ?Raster = null,
@@ -131,6 +136,14 @@ const Shell = struct {
         // Window modes and displays are no part of that revision.
         if (server.docks) |docks| docks.*.sync.?(server);
         var panel: c.struct_panel_box = .{ .repaint_probe = server.causal_origin != null, .backdrops = @import("native_backdrop.zig").backdrop_supported(server) };
+        // Fullscreen already removes the panel from the scene in order().
+        panel.panel_material = panel.backdrops and
+            server.locker == null and server.guard_view == null and !server.capture_suspended;
+        panel.workspace_smoke = @hasDecl(c, "vulkan_start") and panel.panel_material and server.head_count != 0 and
+            server.heads[0].hdr_white == 0 and server.desktop_capture_pending == null and server.captures.next == &server.captures;
+        panel.single_head_smoke = panel.workspace_smoke and server.head_count == 1 and
+            !self.switcher_visible and !self.capturePickerOpen() and server.move_perimeter == null and
+            server.heads[0].mode.transform == 0;
         var panel_delay: c_int = 0;
         const primary = server.heads[0].box;
         const bar_dirty = host.panel_step.?(host.context, primary.width, primary.height, server.windows_revision, &panel, &panel_delay);
@@ -154,6 +167,10 @@ const Shell = struct {
         const chip_dirty = self.stepChipPreview(primary, &delay);
         var controls = @import("native_band.zig").stepControls(server);
         @import("native_inactive.zig").step(server, &controls);
+        if (move_supported and server.move_perimeter != null) {
+            controls.changed = true;
+            controls.active = true;
+        }
         if (controls.active and (delay == 0 or delay > frame_delay)) delay = frame_delay;
         var osd_dirty = false;
         if (self.osd.buffer != null) {
@@ -191,7 +208,10 @@ const Shell = struct {
                 } else c.rediwm_node_set_position(nodeOf(&self.tooltip), tip_area.x, tip_area.y);
             } else self.tooltip_visible = false;
         }
-        if (c.wl_event_source_timer_update(self.timer, delay) < 0) return error.Failed;
+        // Preserve the ordinary shell's timer-before-paint ordering. Only a
+        // pending smoke layer needs to await the updated mesh and phase.
+        const defer_smoke_timer = self.smoke.controls != null or panel.paint_smoke != null;
+        if (!defer_smoke_timer and c.wl_event_source_timer_update(self.timer, delay) < 0) return error.Failed;
 
         const bar = within(primary, panel.x, panel.y, panel.width, panel.height);
         const primary_head = &server.heads[0];
@@ -208,11 +228,13 @@ const Shell = struct {
             Raster.forMenu(menu, c.output_pixels(menu_head, menu))
         else
             null;
-        const menu_dirty = !panel.menu_retained and (bar_dirty or !std.meta.eql(self.menu_raster, raster));
+        const menu_dirty = !panel.menu_retained and (bar_dirty or !std.meta.eql(self.menu_raster, raster) or
+            (self.smoke_retired and panel.paint_smoke != null));
         if (panel_dirty) {
             if (panel_raster) |density| {
                 try paintPhysical(&self.panel, bar, density, host.panel_paint_physical.?, host.context);
             } else try paintView(&self.panel, bar, host.panel_paint.?, host.context);
+            self.panel.backdrop = panel.panel_backdrop;
             self.panel_raster = panel_raster;
         } else c.rediwm_node_set_position(nodeOf(&self.panel), bar.x, bar.y);
         if (menu_dirty) {
@@ -223,6 +245,39 @@ const Shell = struct {
                 if (paintPhysical(&self.start_overlay, menu, density, host.menu_overlay_paint.?, host.context)) true else |_| false
             else
                 false;
+            const previous_smoke = server.workspace_smoke != null;
+            const previous_tint = self.smoke.mesh.color;
+            const previous_core = self.smoke.mesh.core_color;
+            self.releaseControls();
+            self.smoke_retired = false;
+            const ink = raster orelse Raster{ .width = menu.width, .height = menu.height, .scale = 1 };
+            // Transfers and Emoji trade height for width
+            // within the same second-image pixel budget at 2x.
+            const fits = if (raster != null)
+                (menu.width <= 388 and menu.height <= 739 and ink.width <= 776 and ink.height <= 1478) or
+                    (menu.width == 400 and menu.height <= 710 and ink.width <= 800 and ink.height <= 1420) or
+                    (menu.width == 520 and menu.height == 550 and ink.width <= 1040 and ink.height <= 1100)
+            else
+                menu.width <= 368 and menu.height <= 530;
+            if (panel.paint_smoke != null and panel.menu_physical_raster == (raster != null) and fits and
+                menu.width == panel.menu_width and menu.height == panel.menu_height and menu.width > 0 and menu.height > 0)
+            {
+                if (c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, ink.width, ink.height, null, 0)) |image| {
+                    if (panel.paint_smoke.?(panel.smoke_context, c.pixman_image_get_data(image), &self.smoke.mesh, ink.width, ink.height, ink.scale)) {
+                        self.smoke.context = self;
+                        self.smoke.notify = smokeEvent;
+                        self.smoke.controls = image;
+                        self.smoke.owner = &self.menu;
+                        server.workspace_smoke = &self.smoke;
+                    } else _ = c.pixman_image_unref(image);
+                }
+            }
+            if (server.workspace_smoke == null) self.clearSmoke();
+            // The conventional pixels can compare equal across a material
+            // change. Invalidate that comparison for this menu only.
+            if (previous_smoke != (server.workspace_smoke != null) or
+                !std.meta.eql(previous_tint, self.smoke.mesh.color) or
+                !std.meta.eql(previous_core, self.smoke.mesh.core_color)) self.menu.compared_serial = 0;
             self.menu_raster = raster;
             self.menu_retired = false;
             if (self.menu_tip.buffer != null) try self.paintMenuTip(menu_head, within(menu_head.box, panel.tip_x, panel.tip_y, panel.tip_width, panel.tip_height));
@@ -242,7 +297,9 @@ const Shell = struct {
             if (tooltip_dirty) self.repaint_detail |= Origin.detailBit(.tooltip);
         }
         const strip_due = if (comptime installed) @import("native_auto_layout.zig").motionDue(server) else false;
-        const changed = slide_dirty or peek_dirty or dirty or panel_dirty or menu_dirty or chip_dirty or controls.changed or moved or osd_dirty or tooltip_dirty or strip_due;
+        const smoke_dirty = if (comptime installed) self.stepSmoke(&panel, &delay) else false;
+        if (defer_smoke_timer and c.wl_event_source_timer_update(self.timer, delay) < 0) return error.Failed;
+        const changed = smoke_dirty or slide_dirty or peek_dirty or dirty or panel_dirty or menu_dirty or chip_dirty or controls.changed or moved or osd_dirty or tooltip_dirty or strip_due;
         if (panel_dirty or menu_dirty) @import("native_state_note.zig").windows(server);
         try self.paceAnimation(delay, changed);
         return changed;
@@ -262,6 +319,47 @@ const Shell = struct {
         if (self.frame_awaited and self.frames_shown) {
             if (c.wl_event_source_timer_update(self.timer, frame_timeout) < 0) return error.Failed;
         } else if (short and server.idle_probe != null) server.idle_short_arms +|= 1;
+    }
+
+    fn releaseControls(self: *Shell) void {
+        self.server.workspace_smoke = null;
+        if (self.smoke.controls) |image| _ = c.pixman_image_unref(image);
+        self.smoke.controls = null;
+    }
+
+    fn clearSmoke(self: *Shell) void {
+        if (self.smoke.controls != null) self.smoke_retired = true;
+        self.releaseControls();
+        self.server.smoke_submitted = false;
+        self.menu.smoke_phase = 0;
+        self.drift = .{};
+    }
+
+    fn smokeEvent(context: ?*anyopaque, retire: bool) callconv(.c) void {
+        const self: *Shell = @ptrCast(@alignCast(context.?));
+        if (retire) return self.clearSmoke();
+        if (comptime installed) {
+            if (self.drift.clock.input_ms != null and self.drift.input(@import("ui").anim.nowMs()))
+                desktop_changed(self.server);
+        }
+    }
+
+    fn stepSmoke(self: *Shell, panel: *const c.struct_panel_box, delay: *c_int) bool {
+        if (self.smoke.controls == null) return false;
+        if (panel.paint_smoke == null or panel.menu_retained) {
+            self.clearSmoke();
+            return true;
+        }
+        const anim = @import("ui").anim;
+        self.drift.step(anim.nowMs(), anim.outline_tick_ms, panel.smoke_speed, delay);
+        // A new controls raster also needs the current phase. No change to
+        // image serials or texture identity for phase-only frames.
+        self.smoke.mesh.fade[1] = self.drift.phase;
+        const stamp: f32 = if (panel.smoke_speed > 0) 1 + self.drift.phase else -1;
+        if (self.menu.smoke_phase == stamp) return false;
+        self.menu.smoke_phase = stamp;
+        self.server.smoke_submitted = false;
+        return true;
     }
 
     /// Slides and fades the menu's finished picture; its pixels are kept.
@@ -446,6 +544,9 @@ const Shell = struct {
         self.orderScrim(visible);
         const menu_visible = if (self.host.menu_visible) |present| present(self.host.context) else self.host.menu_open.?(self.host.context);
         const menu_shown = !self.menu_retired and self.server.locker == null and (visible or self.capturePickerOpen() or self.xdgMenuHead() != null) and menu_visible;
+        if (self.smoke.controls != null and (!menu_shown or !visible or self.server.head_count == 0 or
+            self.server.guard_view != null or self.server.capture_suspended or self.server.desktop_capture_pending != null or
+            self.server.heads[0].hdr_white != 0 or self.server.captures.next != &self.server.captures)) self.clearSmoke();
         const previous_menu = nodeOf(&self.menu).enabled;
         show(nodeOf(&self.menu), menu_shown);
         if (previous_menu != nodeOf(&self.menu).enabled) @import("native_state_note.zig").windows(self.server);
@@ -539,6 +640,7 @@ const Shell = struct {
 
     fn destroy(self: *Shell) void {
         const server = self.server;
+        server.move_perimeter = null;
         for ([_]?*c.struct_wl_event_source{ self.idle, self.wake, self.timer }) |source| {
             if (source) |live| _ = c.wl_event_source_remove(live);
         }
@@ -553,6 +655,7 @@ const Shell = struct {
         }
         self.hideRow();
         server.switcher_row = null;
+        self.clearSmoke();
         self.switcher_card.deck.deinit();
         self.switcher_previews.deinit();
         self.start_previews.deinit();
@@ -586,6 +689,21 @@ pub fn menuViewBox(server: *const Server) ?Box {
     const shell = of(server) orelse return null;
     if (!menuViewVisible(server) or shell.menu.outputs == 0) return null;
     return shell.menu.box;
+}
+
+pub fn retireMove(server: *Server) void {
+    server.move_perimeter = null;
+    if (comptime move_supported) {
+        const shell = of(server) orelse return;
+        shell.perimeter.drag = null;
+    }
+}
+
+pub fn sampleMove(server: *Server, damage: *Box) void {
+    if (!move_supported) return;
+    const shell = of(server) orelse return;
+    if (shell.perimeter.drag == null and (server.seat == null or server.seat.*.grab.target == null)) return;
+    shell.perimeter.update(server, damage, shell.capturePickerOpen());
 }
 
 fn of(server: *const Server) ?*Shell {
@@ -824,6 +942,15 @@ export fn desktop_animation_presented(server: *Server, head: c_uint) void {
     const shell = of(server) orelse return;
     if (server.switcher_frame) |row| row(server.seat, c.ROW_SHOWN, head);
     if (head != 0) return;
+    // A blur allocation can fail while drawing, after panel_step. Queue one
+    // coalesced repaint to restore the theme fill even on an idle desktop.
+    if ((shell.panel.backdrop.sigma > 0 or shell.menu.backdrop.sigma > 0) and
+        !@import("native_backdrop.zig").backdrop_supported(server))
+        desktop_changed(server);
+    if (server.smoke_submitted) {
+        server.smoke_submitted = false;
+        if (shell.drift.presented() and server.failed == 0) desktop_changed(server);
+    }
     shell.frames_shown = true;
     if (!shell.frame_awaited or server.failed != 0) return;
     shell.frame_awaited = false;
@@ -921,6 +1048,7 @@ export fn desktop_capture_window_at(server: *Server, head: u32, revision: u64, x
 // unrelated notification becomes visible before a recorder's first frame.
 export fn desktop_capture_picker_retire(server: *Server) void {
     const shell = of(server) orelse return;
+    shell.clearSmoke();
     shell.menu_retired = true;
     shell.start_previews.clear();
     if (shell.menu.buffer != null) show(nodeOf(&shell.menu), false);

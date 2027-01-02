@@ -97,6 +97,7 @@ fn drawChipAtScale(self: *Bar, chip: Chip, pixels: []u32, width: i32, height: i3
 // samples, so the resulting pixel quantization agrees with the full paint.
 pub const StripPaint = struct {
     look: shape.Look,
+    tint: ?f32 = null,
     start: Box,
     logo: ?icons.Entry,
     sample: start_button.Paint,
@@ -109,7 +110,8 @@ pub const StripPaint = struct {
     }
 
     pub fn renderAtScale(self: StripPaint, pixels: []u32, width: i32, height: i32, scale: f32, comptime clip: bool) void {
-        const fill = Color.bar_fill();
+        var fill = Color.bar_fill();
+        if (self.tint) |tint| fill.a = tint;
         const outline = Color.outline();
         const transparent = Color{ .r = 0, .g = 0, .b = 0, .a = 0 };
         const button_size = metrics.buttonSize();
@@ -172,6 +174,7 @@ pub fn paintAtScale(self: *Bar, ptr: [*c]u32, width: i32, height: i32, scale: f3
     const sample = start_button.Paint{ .hover = if (self.hover == start_id) 1 else 0, .open_amt = if (self.start.open or self.pressed == start_id) 1 else 0 };
     (StripPaint{
         .look = look,
+        .tint = if (self.active_material) |look_| look_.tint else null,
         .start = start,
         .logo = logo,
         .sample = sample,

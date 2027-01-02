@@ -159,6 +159,167 @@ fn pipelineFor(gpu: *Graphics, convert: bool, sector: bool, hdr: bool) Fault!c.V
     return pipeline.*;
 }
 
+// A null owner is the original standalone tail-strip replay only.
+pub const Submission = struct {
+    mesh: *const c.struct_rediwm_ribbon,
+    box: Box,
+    owner: ?usize = null,
+    controls: Pixels = null,
+    map_id: u64 = 0,
+};
+
+// Resolve only against this frame. A below-parent subsurface may precede
+// the root. Damage culling happens later and must not change this index.
+fn moveAnchor(items: []const c.struct_scene_draw, id: u64, decorated: ?*const c.struct_move_perimeter) Fault!usize {
+    var first: ?usize = null;
+    var found = false;
+    var group: ?*const c.struct_surface = null;
+    for (items, 0..) |*item, i| {
+        const view: *const c.struct_scene_view = item.view;
+        const surface: *const c.struct_surface = view.surface orelse continue;
+        const root: *c.struct_surface = surface.root orelse continue;
+        if (root.map_id != id) continue;
+        if (item.head != 0 or root.root != root or root.tab_hidden or root.layer_role or
+            root.fullscreen or root.maximized or root.minimized or root.tile != 0 or root.automatic_box.width != 0 or
+            view != &surface.visual or view.preview_layer or view.passive or
+            (group != null and group.? != root)) return error.Vulkan;
+        group = root;
+        if (first == null) first = i;
+        if (surface == root) {
+            if (found) return error.Vulkan;
+            found = true;
+        }
+    }
+    if (!found) return error.Vulkan;
+    const layer = decorated orelse return first.?;
+
+    // Chrome, backing, and shadow leaves have no surface. Match the
+    // actual applied tree, never a neighboring draw's rectangle.
+    const window = group.?;
+    const tree = window.tree orelse return error.Vulkan;
+    if (tree.*.node.x != layer.tree_x or tree.*.node.y != layer.tree_y or
+        window.desktop_hidden or !tree.*.node.enabled or @as(?*const anyopaque, tree.*.node.data) != @as(*const anyopaque, @ptrCast(window))) return error.Vulkan;
+    var start: ?usize = null;
+    var ended = false;
+    var chrome = false;
+    for (items, 0..) |*item, i| {
+        const view: *const c.struct_scene_view = item.view;
+        const buffer = view.buffer orelse return error.Vulkan;
+        var parent = buffer.*.node.parent;
+        while (parent != null and parent != tree) parent = parent.*.node.parent;
+        const member = parent == tree;
+        if (view.surface) |leaf| {
+            if (member != (leaf.*.root == window)) return error.Vulkan;
+        }
+        if (!member) {
+            if (start != null) ended = true;
+            continue;
+        }
+        if (ended or item.head != 0 or view.preview_layer or view.peeked) return error.Vulkan;
+        if (view.surface == null and !view.passive) chrome = true;
+        if (start == null) start = i;
+    }
+    if (!chrome) return error.Vulkan;
+    return start.?;
+}
+
+// Mode 1 never samples tex, but the shared shader statically uses it.
+// Keep a valid, independent 1x1 view. Discard undefined contents after
+// the preceding fence, so even abandoned recordings need no layout cache.
+fn perimeterView(gpu: *Graphics) Fault!c.VkImageView {
+    const picture = &gpu.perimeter_dummy;
+    try memory.resizeTexture(gpu, picture, 1, 1);
+    const barrier: c.VkImageMemoryBarrier = .{
+        .sType = c.VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+        .oldLayout = c.VK_IMAGE_LAYOUT_UNDEFINED,
+        .newLayout = c.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        .dstAccessMask = c.VK_ACCESS_SHADER_READ_BIT,
+        .image = picture.handle,
+        .srcQueueFamilyIndex = c.VK_QUEUE_FAMILY_IGNORED,
+        .dstQueueFamilyIndex = c.VK_QUEUE_FAMILY_IGNORED,
+        .subresourceRange = memory.color_range,
+    };
+    imageBarrier(gpu.commands, c.VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, c.VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, &barrier);
+    return picture.view;
+}
+const Strip = struct {
+    sets: [2]c.VkDescriptorSet,
+    count: u32,
+    owner: ?usize,
+    clip: c.VkRect2D,
+
+    const vertices_at: u64 = @sizeOf(@TypeOf(c.positions));
+    const Params = c.struct_ribbon_uniforms;
+
+    fn validate(input: anytype) Fault!void {
+        const m = input.mesh;
+        if (input.box.width <= 0 or input.box.height <= 0 or
+            m.count < 4 or m.count > 256 or m.count % 2 != 0) return error.Vulkan;
+        // Validate perimeter geometry before assigning its stack index.
+        // A workspace submission already has an owner and cannot use it.
+        if (input.owner == null and m.edge == 1) {
+            if (!@import("native_perimeter.zig").valid(m)) return error.Vulkan;
+            return;
+        }
+        if (m.edge != 5) return error.Vulkan;
+        for (m.vertices[0..m.count]) |v| {
+            // Geometry.enclose normalizes x/y; popup_material.geometry
+            // reserves w = 12 + v. Reject texture and projection branches.
+            if (!(v[0] >= 0 and v[0] <= 1 and v[1] >= 0 and v[1] <= 1 and
+                v[2] >= 0 and v[2] <= 1 and v[3] >= 12 and v[3] <= 13)) return error.Vulkan;
+        }
+    }
+
+    fn prepare(gpu: *Graphics, frame: *const Frame, input: anytype) Fault!Strip {
+        const descriptor = if (input.map_id != 0) try perimeterView(gpu) else blk: {
+            const slot = &gpu.draws[input.owner orelse 0];
+            if (slot.pipeline == null or slot.source == null or slot.texture.view == null) return error.Vulkan;
+            break :blk slot.texture.view;
+        };
+        if (gpu.popup_strip == null) try gpu.buildPipeline(gpu.pass, c.SHADER_RIBBON, 0, true, &gpu.popup_strip);
+        const m = input.mesh;
+        const box = input.box;
+        const width: f32 = @floatFromInt(box.width);
+        const height: f32 = @floatFromInt(box.height);
+        const params: Params = .{
+            .target = .{ @floatFromInt(frame.box.width), @floatFromInt(frame.box.height) },
+            .dst = .{ @floatFromInt(@as(i64, box.x) - frame.box.x), @floatFromInt(@as(i64, box.y) - frame.box.y), width, height },
+            .mode = @intCast(m.edge),
+            .color = m.color,
+            .bcolor = m.core_color,
+            .fade = m.fade,
+            .motion = m.motion,
+            .collapse = m.collapse,
+            .alpha = 1,
+        };
+        for (m.vertices[0..m.count], 0..) |v, i| {
+            const vertex = [4]f32{ v[0] * width, v[1] * height, v[2], v[3] };
+            store(gpu, vertices_at + i * @sizeOf(@TypeOf(vertex)), &vertex);
+        }
+        // SDR has no encode block. Its aligned slot follows the vertices.
+        store(gpu, frame.encode_at, &params);
+        const clip = @import("native_damage_rect.zig").local(frame.damage, box);
+        var result: Strip = .{
+            .count = m.count, .sets = undefined, .owner = input.owner,
+            .clip = .{
+                .offset = .{ .x = frame.damage.x - frame.box.x + clip.x, .y = frame.damage.y - frame.box.y + clip.y },
+                .extent = .{ .width = side(clip.width), .height = side(clip.height) },
+            },
+        };
+        try bindSets(gpu, &result.sets, descriptor, gpu.sampler, frame.encode_at, @sizeOf(Params));
+        return result;
+    }
+
+    fn record(self: *const Strip, gpu: *Graphics) void {
+        // The viewport stays head-local.
+        const offset = vertices_at;
+        c.vkCmdBindPipeline(gpu.commands, c.VK_PIPELINE_BIND_POINT_GRAPHICS, gpu.popup_strip);
+        c.vkCmdBindVertexBuffers(gpu.commands, 0, 1, &gpu.staging, &offset);
+        c.vkCmdBindDescriptorSets(gpu.commands, c.VK_PIPELINE_BIND_POINT_GRAPHICS, gpu.layout, 0, 2, &self.sets, 0, null);
+        c.vkCmdDraw(gpu.commands, self.count, 1, 0, 0);
+    }
+};
+
 // One frame's shape and its place in the staging buffer.
 const Frame = struct {
     // The output in the shared layout, and the part of it to draw.
@@ -174,10 +335,17 @@ const Frame = struct {
     offset: u64 = 0,
     // Uniform blocks before the uploads: the draws', then three for each blur.
     blocks: usize = 0,
+    smoke: ?Submission = null,
 
-    fn bindDraw(self: *Frame, gpu: *Graphics, slot: *Slot, item: *const c.struct_scene_draw, uniforms: u64) Fault!void {
+    fn imageFor(self: *const Frame, item: *const c.struct_scene_draw, index: usize) Pixels {
+        if (self.smoke) |input| {
+            if (input.map_id == 0 and input.owner == index) return input.controls;
+        }
+        return item.view.*.buffer.*.image;
+    }
+
+    fn bindDraw(self: *Frame, gpu: *Graphics, slot: *Slot, item: *const c.struct_scene_draw, uniforms: u64, pixels: Pixels) Fault!void {
         const view: *const c.struct_scene_view = item.view;
-        const pixels = view.buffer.*.image;
         const imported = attachment(pixels);
         if (imported) |texture| {
             if (slot.source != null) slot.drop(gpu.device);
@@ -236,7 +404,7 @@ const Frame = struct {
                 local.target.x -= self.box.x;
                 local.target.y -= self.box.y;
                 local.frame_clip = frame_clip.translate(item.frame_clip, self.box.x, self.box.y);
-                try self.bindDraw(gpu, slot, &local, self.uniforms_at + i * self.stride);
+                try self.bindDraw(gpu, slot, &local, self.uniforms_at + i * self.stride, self.imageFor(item, i));
             } else {
                 // An insertion can move an unrelated snapshot into this slot.
                 if (slot.source != null and slot.source != item.view.*.buffer.*.image) slot.drop(gpu.device);
@@ -246,18 +414,18 @@ const Frame = struct {
     }
 
     // Draws the views, and in between takes each blur from what is below it.
-    fn drawScene(self: *Frame, gpu: *Graphics, server: *const c.struct_server, items: []const c.struct_scene_draw, render: *c.VkRenderPassBeginInfo, scene: c.VkImage) Fault!void {
+    fn drawScene(self: *Frame, gpu: *Graphics, server: *const c.struct_server, items: []const c.struct_scene_draw, render: *c.VkRenderPassBeginInfo, scene: c.VkImage, strip: ?Strip) Fault!void {
         var from: usize = 0;
         var sets: ?[2]c.VkDescriptorSet = null;
         for (items, 0..) |*item, i| {
             if (item.backdrop.sigma <= 0 or gpu.blur_failed or !c.draw_intersects(item, self.damage)) continue;
             const plan_ = backdrop.Plan.init(server, item, self.box, self.box) orelse continue;
-            self.drawViews(gpu, render, from, i, if (sets) |*bound| bound else null);
+            self.drawViews(gpu, render, from, i, if (sets) |*bound| bound else null, if (strip != null and strip.?.owner != null) strip else null);
             sets = try self.takeBlur(gpu, item, plan_, scene);
             render.renderPass = gpu.blurs[@intFromBool(self.hdr)].resumed;
             from = i;
         }
-        self.drawViews(gpu, render, from, items.len, if (sets) |*bound| bound else null);
+        self.drawViews(gpu, render, from, items.len, if (sets) |*bound| bound else null, strip);
     }
 
     fn nextBlock(self: *Frame) u64 {
@@ -367,7 +535,7 @@ const Frame = struct {
     }
 
     // `blurred` is drawn first, below the view that shows it.
-    fn drawViews(self: *const Frame, gpu: *Graphics, render: *const c.VkRenderPassBeginInfo, from: usize, to: usize, blurred: ?*const [2]c.VkDescriptorSet) void {
+    fn drawViews(self: *const Frame, gpu: *Graphics, render: *const c.VkRenderPassBeginInfo, from: usize, to: usize, blurred: ?*const [2]c.VkDescriptorSet, strip: ?Strip) void {
         const commands = gpu.commands;
         c.vkCmdBeginRenderPass(commands, render, c.VK_SUBPASS_CONTENTS_INLINE);
         const viewport: c.VkViewport = .{ .width = @floatFromInt(self.box.width), .height = @floatFromInt(self.box.height), .maxDepth = 1 };
@@ -381,13 +549,28 @@ const Frame = struct {
             c.vkCmdBindPipeline(commands, c.VK_PIPELINE_BIND_POINT_GRAPHICS, bound);
             drawQuad(gpu, sets);
         }
-        for (gpu.draws[from..to]) |*slot| {
+        for (gpu.draws[from..to], from..) |*slot, i| {
+            if (strip) |effect| {
+                if (effect.owner == i and effect.clip.extent.width != 0 and effect.clip.extent.height != 0) {
+                    c.vkCmdSetScissor(commands, 0, 1, &effect.clip);
+                    effect.record(gpu);
+                    c.vkCmdSetScissor(commands, 0, 1, &render.renderArea);
+                    c.vkCmdBindVertexBuffers(commands, 0, 1, &gpu.staging, &start);
+                    bound = null;
+                }
+            }
             if (slot.pipeline == null) continue;
             if (bound != slot.pipeline) {
                 bound = slot.pipeline;
                 c.vkCmdBindPipeline(commands, c.VK_PIPELINE_BIND_POINT_GRAPHICS, bound);
             }
             drawQuad(gpu, &slot.sets);
+        }
+        if (strip) |effect| {
+            if (effect.owner == null and effect.clip.extent.width != 0 and effect.clip.extent.height != 0) {
+                c.vkCmdSetScissor(commands, 0, 1, &effect.clip);
+                effect.record(gpu);
+            }
         }
         c.vkCmdEndRenderPass(commands);
     }
@@ -466,16 +649,18 @@ fn drawItems(server: *c.struct_server) []const c.struct_scene_draw {
 }
 
 // Lay out the staging buffer for this frame and reserve it.
-fn plan(gpu: *Graphics, server: *c.struct_server, items: []const c.struct_scene_draw, output: ?*const Imported, box: Box) Fault!Frame {
+fn plan(gpu: *Graphics, server: *c.struct_server, items: []const c.struct_scene_draw, output: ?*const Imported, box: Box, smoke: ?Submission) Fault!Frame {
+    const strip_bytes = if (smoke) |input| @as(u64, input.mesh.count) * @sizeOf([4]f32) else 0;
     const alignment = gpu.limits.minUniformBufferOffsetAlignment;
-    const start = std.mem.alignForward(u64, @sizeOf(@TypeOf(c.positions)), alignment);
+    const start = std.mem.alignForward(u64, @sizeOf(@TypeOf(c.positions)) + strip_bytes, alignment);
     const hdr = gpu.hdr_white > 0;
     var frame: Frame = .{
         .box = box,
         .damage = if (output != null) box else backdrop.expand(server, server.damage, null),
         .hdr = hdr,
+        .smoke = smoke,
         .encode_at = start,
-        .uniforms_at = start + if (hdr) std.mem.alignForward(u64, @sizeOf(Encode), alignment) else 0,
+        .uniforms_at = start + if (hdr) std.mem.alignForward(u64, @sizeOf(Encode), alignment) else if (strip_bytes != 0) std.mem.alignForward(u64, @sizeOf(Strip.Params), alignment) else 0,
         .stride = std.mem.alignForward(u64, @sizeOf(Shaped), alignment),
         .readback_at = undefined,
     };
@@ -488,13 +673,13 @@ fn plan(gpu: *Graphics, server: *c.struct_server, items: []const c.struct_scene_
         // One device allocation per texture plus the target and staging buffer.
         if (i + 2 >= gpu.limits.maxMemoryAllocationCount) return error.Vulkan;
         if (!drawable(gpu, item, frame.damage)) continue;
-        const image = item.view.*.buffer.*.image;
+        const image = frame.imageFor(item, i);
         if (attachment(image) != null or (i < gpu.used and gpu.draws[i].source == image)) continue;
         bytes += @as(u64, side(c.pixman_image_get_width(image))) * side(c.pixman_image_get_height(image)) * 4;
     }
     frame.readback_at = bytes;
     const readback = if (output != null) 0 else @as(u64, side(frame.damage.width)) * side(frame.damage.height) * 4;
-    try memory.reserve(gpu, items.len + 1 + 3 * blurs, bytes + readback);
+    try memory.reserve(gpu, items.len + 1 + 3 * blurs + @as(usize, @intFromBool(strip_bytes != 0)), bytes + readback);
     return frame;
 }
 
@@ -521,12 +706,87 @@ fn countBlurs(gpu: *Graphics, server: *const c.struct_server, items: []const c.s
 }
 
 pub fn compose(gpu: *Graphics, server: *c.struct_server, output: ?*Imported, head: c_uint) Fault!void {
+    return composeWithStrip(gpu, server, output, head, null);
+}
+
+// Only the actual, fully contained primary panel may supply the extra
+// image. The ordinary view always retains its conventional background.
+fn workspaceStrip(gpu: *Graphics, server: *c.struct_server, items: []const c.struct_scene_draw, head: c_uint, damage: Box) ?Submission {
+    const layer = server.workspace_smoke orelse return null;
+    if (gpu.disabled or gpu.blur_failed or gpu.hdr_white != 0 or head != 0 or server.head_count == 0 or
+        server.heads[0].hdr_white != 0 or server.locker != null or server.guard_view != null or
+        server.capture_suspended or server.desktop_capture_pending != null or server.captures.next != &server.captures) return null;
+    const controls = layer.*.controls orelse return null;
+    for (items, 0..) |*item, i| {
+        if (item.view != layer.*.owner or item.head != head) continue;
+        const view: *const c.struct_scene_view = item.view;
+        if (view.surface != null or view.passive or view.mask != null or view.item.content.opacity != 1 or
+            frame_clip.active(item.frame_clip) or view.buffer == null or view.buffer.*.image == null or
+            item.source.x != 0 or item.source.y != 0 or item.source.dest_width != view.box.width or
+            item.source.dest_height != view.box.height or !drawable(gpu, item, damage)) return null;
+        const width = c.pixman_image_get_width(controls);
+        const height = c.pixman_image_get_height(controls);
+        if (view.physical_raster) {
+            // The quad mapper uses the ordinary image's UVs. Only an
+            // uncropped, exact physical twin can replace that image.
+            const image = view.buffer.*.image;
+            const src = view.item.content.src_box;
+            if (width != item.target.width or height != item.target.height or
+                width != c.pixman_image_get_width(image) or height != c.pixman_image_get_height(image) or
+                src.x != 0 or src.y != 0 or src.width != @as(f64, @floatFromInt(width)) or
+                src.height != @as(f64, @floatFromInt(height)) or view.item.content.transform != c.WL_OUTPUT_TRANSFORM_NORMAL or
+                view.item.width != view.box.width or view.item.height != view.box.height or
+                item.source.width != @as(f64, @floatFromInt(view.box.width)) or
+                item.source.height != @as(f64, @floatFromInt(view.box.height))) return null;
+        } else if (width != view.box.width or height != view.box.height) return null;
+        const input: Submission = .{ .mesh = &layer.*.mesh, .box = item.target, .owner = i, .controls = controls };
+        Strip.validate(input) catch return null;
+        if (gpu.popup_strip == null) gpu.buildPipeline(gpu.pass, c.SHADER_RIBBON, 0, true, &gpu.popup_strip) catch return null;
+        return input;
+    }
+    return null;
+}
+
+fn moveStrip(gpu: *Graphics, server: *c.struct_server, items: []const c.struct_scene_draw, head: c_uint) ?Submission {
+    const layer = server.move_perimeter orelse return null;
+    const ready = server.move_ready orelse return null;
+    if (layer.*.layout != server.capture_layout_revision) return null;
+    if (gpu.disabled or gpu.blur_failed or gpu.hdr_white != 0 or head != 0 or server.head_count != 1 or
+        server.heads[0].hdr_white != 0 or server.workspace_smoke != null or server.locker != null or
+        server.guard_view != null or server.capture_suspended or server.desktop_capture_pending != null or
+        server.captures.next != &server.captures or layer.*.mesh.edge != 1 or layer.*.map_id == 0 or !ready(server)) return null;
+    var input: Submission = .{ .mesh = &layer.*.mesh, .box = layer.*.box, .map_id = layer.*.map_id };
+    Strip.validate(input) catch return null;
+    input.owner = moveAnchor(items, input.map_id, layer) catch return null;
+    if (gpu.popup_strip == null) gpu.buildPipeline(gpu.pass, c.SHADER_RIBBON, 0, true, &gpu.popup_strip) catch return null;
+    return input;
+}
+
+pub fn composeWithStrip(gpu: *Graphics, server: *c.struct_server, output: ?*Imported, head: c_uint, replay: ?Submission) Fault!void {
+    if (replay) |input| {
+        if (gpu.hdr_white != 0 or output != null or input.owner != null) return error.Vulkan;
+        try Strip.validate(input);
+    }
     try gpu.wait();
     const box = if (output != null) server.heads[head].pixels else c.full_frame(server);
     if (output == null) try memory.resizeTarget(gpu, false, side(box.width), side(box.height));
     const items = drawItems(server);
     if (gpu.hdr_white > 0) try memory.resizeTarget(gpu, true, side(box.width), side(box.height));
-    var frame = try plan(gpu, server, items, output, box);
+    var smoke = replay;
+    if (smoke) |*input| {
+        if (input.map_id != 0) {
+            if (input.mesh.edge != 1 or input.controls != null or server.workspace_smoke != null or
+                server.head_count != 1 or head != 0 or server.heads[0].hdr_white != 0 or
+                server.locker != null or server.guard_view != null or server.capture_suspended or
+                server.desktop_capture_pending != null or server.captures.next != &server.captures) return error.Vulkan;
+            input.owner = try moveAnchor(items, input.map_id, null);
+        } else if (items.len != 1 or !drawable(gpu, &items[0], server.damage) or
+            attachment(items[0].view.*.buffer.*.image) != null) return error.Vulkan;
+    } else {
+        smoke = workspaceStrip(gpu, server, items, head, if (output != null) box else server.damage);
+        if (smoke == null) smoke = moveStrip(gpu, server, items, head);
+    }
+    var frame = try plan(gpu, server, items, output, box, smoke);
     // The first blur in HDR needs another image to blend in.
     if (gpu.hdr_white > 0 and gpu.fp16.width == 0) try memory.resizeTarget(gpu, true, side(box.width), side(box.height));
     store(gpu, 0, &c.positions);
@@ -549,13 +809,19 @@ pub fn compose(gpu: *Graphics, server: *c.struct_server, output: ?*Imported, hea
         .clearValueCount = 1,
         .pClearValues = &clear,
     };
-    try frame.drawScene(gpu, server, items, &render, if (frame.hdr) gpu.fp16.handle else if (output) |target| target.picture.handle else gpu.target.handle);
+    const strip = if (smoke) |input| try Strip.prepare(gpu, &frame, input) else null;
+    try frame.drawScene(gpu, server, items, &render, if (frame.hdr) gpu.fp16.handle else if (output) |target| target.picture.handle else gpu.target.handle, strip);
     if (frame.hdr) try frame.encodeHdr(gpu, &render, output.?);
     for (gpu.reads[0..gpu.read_count]) |image| dma.transfer(gpu, image, false, c.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, c.VK_ACCESS_SHADER_READ_BIT);
-    const target = output orelse return frame.copyToOutput(gpu, server);
+    const target = output orelse {
+        try frame.copyToOutput(gpu, server);
+        if (smoke != null and smoke.?.controls != null) server.smoke_submitted = true;
+        return;
+    };
     dma.transfer(gpu, target, false, c.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, c.VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
     try check(gpu.deviceResult(c.vkEndCommandBuffer(gpu.commands)), "vkEndCommandBuffer");
     try dma.submit(gpu, server, target);
+    if (smoke != null and smoke.?.controls != null) server.smoke_submitted = true;
 }
 
 // Copy an imported client image into its software backing.

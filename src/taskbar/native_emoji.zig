@@ -11,6 +11,7 @@ const Scroll = ui.widgets.scroll_container;
 const Inspection = ui.client_inspection;
 const a = std.heap.c_allocator;
 const Menu = @This();
+const Raster = @import("../shell_surface_geometry.zig").Raster;
 pub const Choice = struct { id: usize, insert: bool };
 const Action = union(enum) { close, category: usize, tones, next: bool, favorite: usize, choose: Choice };
 
@@ -21,6 +22,7 @@ factor: f32 = 1,
 // Layout still uses the 520 x 550 logical model; the output raster has
 // its own density in addition to the logical fit factor.
 raster_density: f32 = 1,
+painted: ?struct { raster: Raster, epoch: u64, box: Box } = null,
 emoji_picker: model.Picker(void) = .{},
 history: model.History = .{},
 query_cursor: usize = 0,
@@ -37,6 +39,7 @@ reveal: bool = false,
 caret_shown: bool = true,
 
 pub fn show(self: *Menu) void {
+    self.painted = null;
     self.ime_epoch +%= 1;
     _ = self.dispatch.setPreedit("", 0);
     self.dispatch.caret.place = null;
@@ -56,6 +59,7 @@ pub fn show(self: *Menu) void {
 }
 
 pub fn dismiss(self: *Menu) void {
+    self.painted = null;
     if (self.open) self.ime_epoch +%= 1;
     _ = self.dispatch.setPreedit("", 0);
     self.dispatch.caret.place = null;
@@ -77,6 +81,7 @@ pub fn layoutWidth(_: *const Menu) f32 {
 }
 
 pub fn layout(self: *Menu, output: Box) void {
+    self.painted = null;
     if (!self.open or output.width <= 0 or output.height <= 0) {
         self.box = .{};
         return;
@@ -140,6 +145,7 @@ fn remeasure(self: *Menu, root: *Widget) void {
 }
 
 fn build(self: *Menu) !void {
+    self.painted = null;
     const offset = if (!self.reset_scroll) if (self.root) |*r| if (find(r, "emoji_grid", null)) |grid| Scroll.restingOffset(grid) else 0 else 0 else 0;
     self.dispatch.reset();
     self.root = null;
@@ -389,6 +395,7 @@ pub fn paint(self: *Menu, pixels: [*c]u32) bool {
 /// Paint the logical picker directly onto the output's physical image.
 /// The fit factor is not a second output-scale transform for hit testing.
 pub fn paintAtScale(self: *Menu, pixels: [*c]u32, width: i32, height: i32, density: f32) bool {
+    self.painted = null;
     const root = if (self.root) |*r| r else return false;
     const scale = self.factor * density;
     if (!self.open or self.box.width <= 0 or self.box.height <= 0 or pixels == null or
@@ -405,6 +412,42 @@ pub fn paintAtScale(self: *Menu, pixels: [*c]u32, width: i32, height: i32, densi
     ui.input.active_dispatcher = &self.dispatch;
     defer ui.input.active_dispatcher = previous;
     ui.paint.paintTree(root, &renderer);
+    if (self.supportsSmoke()) {
+        if (Raster.forMenu(self.box, Box{ .width = width, .height = height })) |ink| {
+            if (ink.scale == density) self.painted = .{ .raster = ink, .epoch = self.ime_epoch, .box = self.box };
+        }
+    }
+    return true;
+}
+
+pub fn supportsSmoke(self: *const Menu) bool {
+    const root = if (self.root) |*r| r else return false;
+    const bound = self.dispatch.tree orelse return false;
+    return self.open and !self.rebuild and bound == root and
+        self.factor == 1 and self.box.width == 520 and self.box.height == 550 and
+        root.kind == .rect and root.kind.rect.bevel == 0 and root.computed_width == 520 and root.computed_height == 550;
+}
+
+pub fn paintControls(self: *const Menu, pixels: [*c]u32, raster: Raster) bool {
+    const ink = self.painted orelse return false;
+    if (pixels == null or !self.supportsSmoke() or self.ime_epoch != ink.epoch or
+        !std.meta.eql(self.box, ink.box) or !std.meta.eql(raster, ink.raster)) return false;
+    // Keep the measured children and their focus identities. Only the root
+    // fill is replaced. Caret tracking during this paint belongs to a copy.
+    var panel = self.root.?;
+    if (panel.measured_scale != raster.scale) return false;
+    panel.kind.rect.color = .{ 0, 0, 0, 0 };
+    var dispatcher = self.dispatch;
+    const previous = ui.input.active_dispatcher;
+    ui.input.active_dispatcher = &dispatcher;
+    defer ui.input.active_dispatcher = previous;
+    const count = std.math.mul(usize, @intCast(raster.width), @intCast(raster.height)) catch return false;
+    const buf = pixels[0..count];
+    @memset(buf, 0);
+    var renderer = ui.paint.Renderer.init(buf, raster.width, raster.height, raster.scale);
+    renderer.palette = @import("../start_menu/panel.zig").menuPalette();
+    renderer.animate_text_caret = true;
+    ui.paint.paintTree(&panel, &renderer);
     return true;
 }
 

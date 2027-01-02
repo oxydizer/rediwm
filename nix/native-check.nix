@@ -241,6 +241,11 @@ stdenv.mkDerivation {
         -Dnative-session=true -Dnative-xwayland=true -Dnative-auth=true -Doptimize=ReleaseSafe -Dcpu=baseline -j"$NIX_BUILD_CORES" \
         --prefix "zig-out/native-ci-$renderer"
       autoPatchelf "zig-out/native-ci-$renderer/bin"
+      # Exercise the same shared taskbar/popup material policy against each
+      # actual linked adapter. The fixture uses synthetic flags, not a GPU.
+      zig build -Dnative-desktop="$renderer" -Dnative-kms=true -Dnative-recorder="$recorder" \
+        -Dnative-session=true -Dnative-xwayland=true -Dnative-auth=true -Doptimize=ReleaseSafe -Dcpu=baseline -j"$NIX_BUILD_CORES" \
+        --prefix "zig-out/native-ci-$renderer" test-native-taskbar-raster
       test -x "zig-out/native-ci-$renderer/bin/rediwm-image-decode"
       if readelf -d "zig-out/native-ci-$renderer/bin/rediwm-native-desktop" | grep -E 'NEEDED.*(libjpeg|libwebp)'; then
         echo "Unexpected foreign image codec in the native compositor"

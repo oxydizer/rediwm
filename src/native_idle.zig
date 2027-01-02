@@ -92,7 +92,9 @@ const Inhibitor = struct {
 
 const Watches = wl.Iterator(Watch, "link");
 pub export fn idle_activity(seat: *Seat) void {
-    if (seat.server.*.locker != null or c.wl_list_empty(&seat.watches) != 0) return;
+    if (seat.server.*.locker != null) return;
+    @import("native_workspace_drift.zig").notify(seat.server, .input);
+    if (c.wl_list_empty(&seat.watches) != 0) return;
     const now = c.frame_time_ns();
     var watches = Watches.init(&seat.watches);
     while (watches.next()) |watch| {

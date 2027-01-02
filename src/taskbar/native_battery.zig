@@ -167,13 +167,28 @@ pub fn key(self: *Popup, sym: u32, shift: bool) void {
 }
 
 pub fn paint(self: *Popup, ptr: [*c]u32) bool {
+    return self.paintLayer(ptr, false);
+}
+
+pub fn paintControls(self: *Popup, ptr: [*c]u32) bool {
+    return self.paintLayer(ptr, true);
+}
+
+fn paintLayer(self: *Popup, ptr: [*c]u32, material: bool) bool {
     if (!self.open or self.box.width <= 0 or self.box.height <= 0) return false;
     const pixels = ptr[0..@intCast(self.box.width * self.box.height)];
     @memset(pixels, 0);
     var renderer = ui.paint.Renderer.init(pixels, self.box.width, self.box.height, self.factor);
     const palette = ui.theme.shellPalette();
     renderer.palette = palette;
-    self.tail.paint(&renderer, width, self.height() + self.tail.height);
+    const full_height = self.height() + self.tail.height;
+    if (material) {
+        // Classic popup_style.background replaces the entire footprint,
+        // including the tail reservation. Controls keep their layout.
+        @import("preview_frame.zig").paintEdge(&renderer, width, full_height, .{ 0, 0, 0, 0 });
+    } else {
+        self.tail.paint(&renderer, width, full_height);
+    }
     view.drawDetails(&renderer, self.state, palette);
     if (self.manager) |manager| {
         renderer.fillRect(20, detail_height, 328, 1, .{ .color = palette.border });

@@ -1107,6 +1107,15 @@ pub fn appliedFrame(s: *Surface) ?AppliedFrame {
     return displayedFrame(s);
 }
 
+/// A rounded outline must not substitute for polygon chrome.
+pub fn moveFrame(s: *Surface) ?AppliedFrame {
+    if (!installed or !floating(s) or s.window.ack.state == c.XDG_TOPLEVEL_STATE_RESIZING) return null;
+    const frame = appliedFrame(s) orelse return null;
+    const f = Frame.find(s) orelse return null;
+    if (f.polygon != null or frame.depth <= 0) return null;
+    return frame;
+}
+
 pub fn displayedFrame(s: *Surface) ?AppliedFrame {
     if ((!installed and !fixture) or s.root != s or s.minimized or s.tree == null) return null;
     const f = Frame.find(s) orelse return null;

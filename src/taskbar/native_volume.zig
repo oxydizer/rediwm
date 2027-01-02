@@ -83,6 +83,7 @@ box: Box = .{},
 factor: f32 = 1,
 tail: placement.Tail = .{},
 raster_density: f32 = 1,
+painted: ?surface.Raster = null,
 height: f32 = 0,
 pointer: ?[2]f32 = null,
 pointer_down: bool = false,
@@ -106,6 +107,7 @@ pub fn dismiss(self: *Popup) void {
     self.open = false;
     self.box = .{};
     self.raster_density = 1;
+    self.painted = null;
     self.pointer = null;
     self.pointer_down = false;
     self.snapshot = .{};
@@ -198,6 +200,7 @@ pub fn layout(self: *Popup, work: Box, anchor: Box, position: Position) void {
     // Geometry changes invalidate any in-flight pointer gesture. A release
     // must never activate a control in a different position.
     if (!std.meta.eql(old, self.box) or prior_factor != self.factor) {
+        self.painted = null;
         self.dispatcher.reset();
         self.pointer = null;
         self.pointer_down = false;
@@ -351,6 +354,7 @@ pub fn paint(self: *Popup, ptr: [*c]u32) bool {
 pub fn paintAtScale(self: *Popup, ptr: [*c]u32, width: i32, height: i32, density: f32) bool {
     const tree = self.tree orelse return false;
     if (ptr == null or self.box.width <= 0 or self.box.height <= 0) return false;
+    self.painted = null;
     const raster = surface.Raster.atDensity(width, height, density) orelse return false;
     const frame = surface.SurfaceFrame.init(raster, self.factor) orelse return false;
     const pixels = ptr[0..(frame.pixelCount() orelse return false)];
@@ -367,16 +371,36 @@ pub fn paintAtScale(self: *Popup, ptr: [*c]u32, width: i32, height: i32, density
         ui.arrange.arrange(&tree.root, 0, if (self.tail.top) tail else 0, view.width, self.height - tail);
         self.layout_dirty = false;
     }
+    self.paintLayer(pixels, frame, false);
+    self.painted = raster;
+    return true;
+}
+
+// The ordinary pass alone measures the tree and handles density changes.
+// Replay that exact layout, including a held slider or open dropdown.
+pub fn paintControls(self: *Popup, ptr: [*c]u32, raster: surface.Raster) bool {
+    if (!self.open or self.tree == null or ptr == null or
+        !std.meta.eql(self.painted orelse return false, raster)) return false;
+    const frame = surface.SurfaceFrame.init(raster, self.factor) orelse return false;
+    self.paintLayer(ptr[0..(frame.pixelCount() orelse return false)], frame, true);
+    return true;
+}
+
+fn paintLayer(self: *Popup, pixels: []u32, frame: surface.SurfaceFrame, controls: bool) void {
+    const tree = self.tree.?;
     @memset(pixels, 0);
-    var renderer = ui.paint.Renderer.init(pixels, width, height, frame.paintScale());
+    var renderer = ui.paint.Renderer.init(pixels, frame.raster.width, frame.raster.height, frame.paintScale());
     const palette = ui.theme.shellPalette();
     renderer.palette = palette;
-    self.tail.paint(&renderer, view.width, self.height);
+    if (controls) {
+        @import("preview_frame.zig").paintEdge(&renderer, view.width, self.height, .{ 0, 0, 0, 0 });
+    } else {
+        self.tail.paint(&renderer, view.width, self.height);
+    }
     const previous = ui.input.active_dispatcher;
     ui.input.active_dispatcher = &self.dispatcher;
     defer ui.input.active_dispatcher = previous;
     ui.paint.paint(&tree.root, &renderer);
-    return true;
 }
 
 fn openSettings(value: ?*anyopaque, _: usize) void {
@@ -681,6 +705,23 @@ test "native volume view physical dispatcher uses same logical mixer controls" {
         try t.expectEqual(raster.scale, popup.raster_density);
         try t.expectEqual(index != 0, popup.pointer_down);
         try t.expectEqual(index != 0, popup.layout_dirty);
+        if (density == 1.25) {
+            // The existing physical pass has just painted during an
+            // active slider drag. Smoke must not measure or release it.
+            const ink = try t.allocator.alloc(u32, size + 1);
+            defer t.allocator.free(ink);
+            ink[size] = 0xabcdef01;
+            var wrong = raster;
+            wrong.width -= 1;
+            try t.expect(!popup.paintControls(ink.ptr, wrong));
+            try t.expect(popup.paintControls(ink.ptr, raster));
+            try t.expectEqual(@as(u32, 0xabcdef01), ink[size]);
+            try t.expect(popup.layout_dirty and popup.pointer_down);
+            const margin: usize = @intCast(@divTrunc(height, 2) * width + 5);
+            try t.expect(ink[margin] == 0 and pixels[margin] != 0);
+            try t.expectEqual(logical, popup.box);
+            try t.expectEqual(factor, popup.factor);
+        }
         if (index != 0) {
             const held = &popup.tree.?.level_rows[0][1];
             try t.expectEqual(previous_slider.?, [4]f32{ held.computed_x, held.computed_y, held.computed_width, held.computed_height });

@@ -830,6 +830,8 @@ pub const Controller = struct {
             .primary_modifier_experiment
         else if (c.capture_requested(server, self.index))
             .capture_requested
+        else if (server.move_perimeter != null)
+            .multiple_draws
         else
             null;
         if (gate) |reason| {

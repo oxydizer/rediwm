@@ -458,6 +458,17 @@ export fn vkUpdateDescriptorSets(_: Handle, count: u32, writes: [*]const c.VkWri
             walk(buffer);
             // Uniforms are complete before their set is written.
             mixBytes(buffer.offset, buffer.range);
+            if (strip_probe) |*probe| {
+                if (probe.check_owner and buffer.range == @sizeOf(c.struct_shaped_uniforms)) {
+                    probe.shaped += 1;
+                    if (probe.shaped == 2) probe.controls_view = number(writes[0].pImageInfo[0].imageView);
+                }
+                if (buffer.range == @sizeOf(c.struct_ribbon_uniforms)) {
+                    if (probe.check_owner) probe.strip_view = number(writes[0].pImageInfo[0].imageView);
+                    probe.writes += 1;
+                    @memcpy(std.mem.asBytes(&probe.params), staging[@intCast(buffer.offset)..][0..@sizeOf(c.struct_ribbon_uniforms)]);
+                }
+            }
             if (sector_probe) |*probe| {
                 if (buffer.range == @sizeOf(c.struct_shaped_uniforms)) {
                     probe.writes += 1;
@@ -475,6 +486,9 @@ export fn vkCreateGraphicsPipelines(_: Handle, cache: Handle, count: u32, info: 
     for (info.pStages[0..info.stageCount]) |stage| {
         known(.module, stage.module);
         walk(stage);
+    }
+    if (strip_probe) |*probe| {
+        if (info.pVertexInputState.*.pVertexBindingDescriptions[0].stride == 16) probe.pipelines += 1;
     }
     walk(info.pVertexInputState.*.pVertexBindingDescriptions[0]);
     walk(info.pVertexInputState.*.pVertexAttributeDescriptions[0]);
@@ -542,6 +556,7 @@ export fn vkCmdCopyBufferToImage(_: Handle, buffer: Handle, image: Handle, layou
     known(.image, image);
     log(.command, .{ number(image), layout, count });
     walk(copy.*);
+    if (strip_probe) |*probe| probe.uploads += 1;
     mixBytes(copy.bufferOffset, @as(u64, copy.imageExtent.width) * copy.imageExtent.height * 4);
 }
 export fn vkCmdCopyImageToBuffer(_: Handle, image: Handle, layout: u32, buffer: Handle, count: u32, copy: *const c.VkBufferImageCopy) void {
@@ -577,11 +592,19 @@ export fn vkCmdSetViewport(_: Handle, first: u32, count: u32, viewport: *const c
 }
 export fn vkCmdSetScissor(_: Handle, first: u32, count: u32, area: *const c.VkRect2D) void {
     log(.command, .{ first, count });
+    if (strip_probe) |*probe| probe.scissor = area.*;
     walk(area.*);
 }
 export fn vkCmdBindVertexBuffers(_: Handle, first: u32, count: u32, buffers: [*]const Handle, offsets: [*]const u64) void {
     known(.buffer, buffers[0]);
     log(.command, .{ first, count, offsets[0] });
+    if (strip_probe) |*probe| {
+        probe.vertex_offset = offsets[0];
+        if (offsets[0] != 0) {
+            const offset: usize = @intCast(offsets[0]);
+            @memcpy(std.mem.asBytes(&probe.vertices), staging[offset..][0..@sizeOf(@TypeOf(probe.vertices))]);
+        }
+    }
     mixBytes(offsets[0], 32);
 }
 export fn vkCmdBindPipeline(_: Handle, point: u32, pipeline: Handle) void {
@@ -593,6 +616,16 @@ export fn vkCmdBindDescriptorSets(_: Handle, point: u32, layout: Handle, first: 
     log(.command, .{ point, first, count, dynamic, number(sets[0]), number(sets[1]) });
 }
 export fn vkCmdDraw(_: Handle, vertices: u32, instances: u32, vertex: u32, instance: u32) void {
+    if (strip_probe) |*probe| {
+        if (vertices == 6 or vertices == 10) {
+            probe.draws += 1;
+            probe.before = probe.quad_count;
+            probe.clip = probe.scissor;
+        } else if (vertices == 4) {
+            if (probe.check_owner and probe.vertex_offset != 0) problem("quad retained vertex offset {d}", probe.vertex_offset);
+            probe.quad_count += 1;
+        }
+    }
     log(.command, .{ vertices, instances, vertex, instance });
 }
 fn mixBytes(offset: u64, length: u64) void {
@@ -974,6 +1007,297 @@ test "polar preview records full rotated crop, border and isolated filtering in 
             try expect(c.vulkan_frame(&server));
             try expect(probe.bound == nearest);
             try expect(probe.writes == @as(usize, @intFromBool(linear)) + 6);
+        }
+        try expect(objects.count() == 0);
+    }
+}
+
+fn allowMove(_: [*c]Server) callconv(.c) bool {
+    return true;
+}
+
+extern fn replay_move_strip(server: *Server, id: u64, mesh: *const c.struct_rediwm_ribbon, box: Box) bool;
+extern fn replay_popup_strip(server: *Server, mesh: *const c.struct_rediwm_ribbon, box: Box) bool;
+var strip_probe: ?struct {
+    vertex_offset: u64 = 0,
+    check_owner: bool = false,
+    uploads: usize = 0,
+    quad_count: usize = 0,
+    before: usize = 0,
+    clip: c.VkRect2D = .{},
+    controls_view: usize = 0,
+    strip_view: usize = 0,
+    shaped: usize = 0,
+    pipelines: usize = 0,
+    writes: usize = 0,
+    draws: usize = 0,
+    params: c.struct_ribbon_uniforms = .{},
+    scissor: c.VkRect2D = .{},
+    vertices: [6][4]f32 = @splat(@splat(0)),
+} = null;
+
+test "procedural popup strip inherits damage, uploads once per frame and leaves the next quad alone" {
+    objects = .empty;
+    defer objects.deinit(std.testing.allocator);
+    defer strip_probe = null;
+    trace.reset();
+    prng = .init(5491);
+    {
+        configure();
+        _ = unsetenv("REDIWM_RENDER_DRM_DEVICE");
+        trouble = 1_000_000_000;
+        physical_count = 1;
+        physicals[0] = .{
+            .version = c.VK_API_VERSION_1_1,
+            .features = 0xffff,
+            .families = 1, .graphics = 0, .missing = 99, .render = false, .semaphores = 3,
+        };
+        strip_probe = .{};
+        var server: Server = .{};
+        server.output = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, 16, 16, null, 0).?;
+        defer _ = c.pixman_image_unref(server.output);
+        server.damage = full_frame(&server);
+        server.graphics = c.vulkan_start(&server) orelse return error.NoDevice;
+        {
+            defer c.vulkan_finish(server.graphics);
+            var buffer: c.struct_rediwm_buffer = .{ .image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 8, 8, null, 0).? };
+            defer _ = c.pixman_image_unref(buffer.image);
+            var view: c.struct_scene_view = .{ .buffer = &buffer };
+            view.item.width = 16;
+            view.item.height = 16;
+            view.item.content.opacity = 1;
+            var draw: c.struct_scene_draw = .{
+                .view = &view, .target = server.damage,
+                .source = .{ .width = 16, .height = 16, .dest_width = 16, .dest_height = 16 },
+            };
+            server.draws = .{ .data = &draw, .size = @sizeOf(c.struct_scene_draw), .alloc = @sizeOf(c.struct_scene_draw) };
+            server.damage = .{ .x = 4, .y = 5, .width = 6, .height = 3 };
+            const box: Box = .{ .x = 2, .y = 3, .width = 12, .height = 10 };
+            var mesh: c.struct_rediwm_ribbon = .{
+                .edge = 5, .count = 6, .color = .{ 1, 0, 0, 0.1 }, .core_color = .{ 0, 1, 0, 0.5 }, .fade = .{ 0.75, 0 },
+            };
+            for (0..3) |row| {
+                const v = @as(f32, @floatFromInt(row)) / 2;
+                mesh.vertices[row * 2] = .{ 0, v, 0, 12 + v };
+                mesh.vertices[row * 2 + 1] = .{ 1, v, 1, 12 + v };
+            }
+            const probe = &strip_probe.?;
+            try expect(replay_popup_strip(&server, &mesh, box));
+            try expect(probe.scissor.offset.x == 4 and probe.scissor.offset.y == 5);
+            try expect(probe.scissor.extent.width == 6 and probe.scissor.extent.height == 3);
+            try expect(probe.params.mode == 5 and probe.params.bcolor[3] == 0.5);
+            try std.testing.expectEqualDeep([4]f32{ 2, 3, 12, 10 }, probe.params.dst);
+            try std.testing.expectEqualDeep([4]f32{ 12, 5, 1, 12.5 }, probe.vertices[3]);
+            mesh.fade[1] = 0.25;
+            try expect(replay_popup_strip(&server, &mesh, box));
+            try expect(probe.params.fade[1] == 0.25);
+            try expect(probe.vertex_offset != 0);
+            mesh.vertices[0][3] = 11;
+            try expect(!replay_popup_strip(&server, &mesh, box));
+            mesh.vertices[0][3] = 12;
+            mesh.count = 257;
+            try expect(!replay_popup_strip(&server, &mesh, box));
+            mesh.count = 6;
+            mesh.edge = 2;
+            try expect(!replay_popup_strip(&server, &mesh, box));
+            try expect(c.vulkan_frame(&server));
+            try expect(probe.vertex_offset == 0);
+            try expect(probe.pipelines == 1 and probe.writes == 2 and probe.draws == 2);
+
+            // Standalone SDR perimeter after one ordinary quad. Exercise
+            // the ribbon ABI separately from the rounded Classic producer.
+            probe.* = .{};
+            var ring: c.struct_rediwm_ribbon = .{
+                .edge = 1, .count = 10, .color = mesh.color, .core_color = mesh.core_color,
+            };
+            const corners = [_][2]f32{ .{ 0, 0 }, .{ 1, 0 }, .{ 1, 1 }, .{ 0, 1 }, .{ 0, 0 } };
+            for (corners, 0..) |p, i| {
+                ring.vertices[2 * i] = .{ 0.25 + p[0] / 2, 0.25 + p[1] / 2, 0, 1 };
+                ring.vertices[2 * i + 1] = .{ p[0], p[1], 1, 1 };
+            }
+            ring.vertices[9][0] = 1;
+            try expect(!replay_popup_strip(&server, &ring, box));
+            ring.vertices[9][0] = 0;
+            const shifted: Box = .{ .x = 6, .y = 3, .width = 12, .height = 10 };
+            try expect(replay_popup_strip(&server, &ring, shifted));
+            try expect(probe.params.mode == 1 and probe.draws == 1 and probe.before == 1);
+            try expect(probe.clip.offset.x == 6 and probe.clip.extent.width == 4);
+            try expect(probe.clip.offset.y == 5 and probe.clip.extent.height == 3);
+            const initial_uploads = probe.uploads;
+            for (ring.vertices[0..ring.count]) |*v| v[3] = 0.25;
+            try expect(replay_popup_strip(&server, &ring, shifted));
+            try std.testing.expectEqualDeep([4]f32{ 3, 2.5, 0, 0.25 }, probe.vertices[0]);
+            try expect(probe.uploads == initial_uploads and probe.draws == 2);
+            try expect(c.vulkan_frame(&server));
+            try expect(probe.draws == 2 and probe.vertex_offset == 0);
+
+            // Installed route, with a background, blur, 8x8 selector at
+            // 125% and a later ordinary leaf. Keep the tail replay above.
+            probe.* = .{ .check_owner = true };
+            c.wl_list_init(&server.captures);
+            server.head_count = 1;
+            server.heads[0].pixels = full_frame(&server);
+            server.damage = full_frame(&server);
+            var owner = view;
+            owner.box = .{ .width = 8, .height = 8 };
+            owner.item.width = 8;
+            owner.item.height = 8;
+            const controls = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 8, 8, null, 0).?;
+            defer _ = c.pixman_image_unref(controls);
+            mesh.edge = 5;
+            var layer: c.struct_workspace_smoke = .{ .owner = &owner, .controls = controls, .mesh = mesh };
+            server.workspace_smoke = &layer;
+            defer server.workspace_smoke = null;
+            var stack = [_]c.struct_scene_draw{ draw, .{
+                .view = &owner,
+                .target = .{ .x = 2, .y = 3, .width = 10, .height = 10 },
+                .source = .{ .width = 8, .height = 8, .dest_width = 8, .dest_height = 8 },
+                .backdrop = .{ .sigma = 1, .saturation = 1 },
+            }, draw };
+            server.draws = .{ .data = &stack, .size = @sizeOf(@TypeOf(stack)), .alloc = @sizeOf(@TypeOf(stack)) };
+            try expect(c.vulkan_frame(&server));
+            // Background + both blur axes + backdrop, strip, controls + later quad.
+            try expect(probe.draws == 1 and probe.before == 4 and probe.quad_count == 6);
+            try expect(probe.controls_view != 0 and probe.controls_view == probe.strip_view);
+            try expect(probe.clip.offset.x == 2 and probe.clip.offset.y == 3);
+            try expect(probe.clip.extent.width == 10 and probe.clip.extent.height == 10);
+            try expect(probe.scissor.extent.width == 16 and probe.vertex_offset == 0);
+            try std.testing.expectEqualDeep([4]f32{ 10, 5, 1, 12.5 }, probe.vertices[3]);
+            const uploads = probe.uploads;
+            const controls_view = probe.strip_view;
+            try expect(server.smoke_submitted);
+            server.smoke_submitted = false;
+            layer.mesh.fade[1] = 0.5;
+            stack[1].backdrop = .{};
+            server.damage = .{ .x = 7, .y = 8, .width = 8, .height = 8 };
+            try expect(c.vulkan_frame(&server));
+            try expect(probe.draws == 2 and probe.clip.offset.x == 7 and probe.clip.extent.width == 5);
+            try expect(server.smoke_submitted and probe.params.fade[1] == 0.5);
+            try expect(probe.uploads == uploads and probe.strip_view == controls_view);
+            server.smoke_submitted = false;
+            server.capture_suspended = true;
+            try expect(c.vulkan_frame(&server));
+            server.capture_suspended = false;
+            server.guard_view = &owner;
+            try expect(c.vulkan_frame(&server));
+            server.guard_view = null;
+            server.heads[0].hdr_white = 100;
+            try expect(c.vulkan_frame(&server));
+            try expect(probe.draws == 2 and !server.smoke_submitted);
+            // Volume: a logical 8x8 popup owns a full 10x10 source at
+            // 125%. Never stretch the old logical controls to fit.
+            server.heads[0].hdr_white = 0;
+            server.damage = full_frame(&server);
+            const physical = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 10, 10, null, 0).?;
+            defer _ = c.pixman_image_unref(physical);
+            var full = buffer;
+            full.image = physical;
+            owner.buffer = &full;
+            owner.physical_raster = true;
+            owner.item.content.src_box = .{ .width = 10, .height = 10 };
+            try expect(c.vulkan_frame(&server));
+            try expect(probe.draws == 2 and !server.smoke_submitted);
+            const crisp = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 10, 10, null, 0).?;
+            defer _ = c.pixman_image_unref(crisp);
+            layer.controls = crisp;
+            probe.* = .{ .check_owner = true };
+            try expect(c.vulkan_frame(&server));
+            try expect(probe.draws == 1 and probe.before == 1 and server.smoke_submitted);
+            try expect(probe.strip_view != 0 and probe.strip_view == probe.controls_view);
+            const physical_uploads = probe.uploads;
+            layer.mesh.fade[1] = 0.75;
+            try expect(c.vulkan_frame(&server));
+            try expect(probe.draws == 2 and probe.uploads == physical_uploads);
+            server.smoke_submitted = false;
+            stack[1].target.width = 9;
+            try expect(c.vulkan_frame(&server));
+            stack[1].target.width = 10;
+            owner.item.content.src_box.width = 9;
+            try expect(c.vulkan_frame(&server));
+            try expect(probe.draws == 2 and !server.smoke_submitted);
+            owner.item.content.src_box.width = 10;
+            // Retire the borrowed layer and return to ordinary SDR composition.
+            server.workspace_smoke = null;
+            server.heads[0].hdr_white = 0;
+            try expect(c.vulkan_frame(&server));
+            try expect(probe.draws == 2 and !server.smoke_submitted);
+
+            // Background, below-parent child, moving root, blurred occluder,
+            // later leaf. Resolve anew, including after the client is culled.
+            var moving: c.struct_surface = .{ .map_id = 71, .visual = view };
+            moving.root = &moving;
+            moving.visual.surface = &moving;
+            var child: c.struct_surface = .{ .root = &moving, .visual = view };
+            child.visual.surface = &child;
+            var group = [_]c.struct_scene_draw{ draw, draw, draw, stack[1], draw };
+            group[1].view = &child.visual;
+            group[2].view = &moving.visual;
+            group[3].backdrop = .{ .sigma = 1, .saturation = 1 };
+            server.draws = .{ .data = &group, .size = @sizeOf(@TypeOf(group)), .alloc = @sizeOf(@TypeOf(group)) };
+            server.damage = full_frame(&server);
+            probe.* = .{ .check_owner = true };
+            try expect(replay_move_strip(&server, 71, &ring, box));
+            try expect(probe.draws == 1 and probe.before == 1 and probe.quad_count == 8);
+            try expect(probe.strip_view != 0 and probe.strip_view != probe.controls_view);
+            try expect(!server.smoke_submitted and probe.vertex_offset == 0);
+            const dummy = probe.strip_view;
+            group[3].backdrop = .{};
+            group[1].target.x = 6;
+            group[2].target.x = 6;
+            server.damage = .{ .x = 2, .y = 4, .width = 2, .height = 3 };
+            probe.* = .{ .check_owner = true };
+            try expect(replay_move_strip(&server, 71, &ring, box));
+            try expect(probe.draws == 1 and probe.before == 1 and probe.quad_count == 3);
+            try expect(probe.strip_view == dummy and probe.clip.extent.width == 2);
+            moving.map_id = 72;
+            try expect(!replay_move_strip(&server, 71, &ring, box));
+            server.workspace_smoke = &layer;
+            try expect(!replay_move_strip(&server, 72, &ring, box));
+            server.workspace_smoke = null;
+            server.capture_suspended = true;
+            try expect(!replay_move_strip(&server, 72, &ring, box));
+            server.capture_suspended = false;
+            try expect(c.vulkan_frame(&server));
+            try expect(probe.draws == 1 and probe.vertex_offset == 0);
+
+            // Installed draw path. A frame leaf without a surface precedes
+            // both the below-parent child and root. No client upload owns it.
+            var tree: c.struct_rediwm_tree = .{};
+            tree.node.enabled = true;
+            tree.node.data = &moving;
+            moving.tree = &tree;
+            var client_buffer = buffer;
+            client_buffer.node.parent = &tree;
+            moving.visual.buffer = &client_buffer;
+            child.visual.buffer = &client_buffer;
+            var rim = view;
+            rim.buffer = &client_buffer;
+            var decorated = [_]c.struct_scene_draw{ draw, draw, group[1], group[2], group[3], draw };
+            decorated[1].view = &rim;
+            decorated[4].backdrop = .{ .sigma = 1, .saturation = 1 };
+            server.draws = .{ .data = &decorated, .size = @sizeOf(@TypeOf(decorated)), .alloc = @sizeOf(@TypeOf(decorated)) };
+            server.damage = full_frame(&server);
+            var live: c.struct_move_perimeter = .{ .map_id = 72, .mesh = ring, .box = box };
+            server.move_ready = allowMove;
+            server.move_perimeter = &live;
+            probe.* = .{ .check_owner = true };
+            try expect(c.vulkan_frame(&server));
+            try expect(probe.draws == 1 and probe.before == 1 and probe.quad_count == 9);
+            try expect(probe.strip_view == dummy and probe.vertex_offset == 0 and !server.smoke_submitted);
+            // Interleaved group, stale instance, then lost KMS eligibility.
+            decorated[2] = draw;
+            try expect(c.vulkan_frame(&server));
+            decorated[2] = group[1];
+            tree.node.x = 3;
+            try expect(c.vulkan_frame(&server));
+            tree.node.x = 0;
+            moving.map_id = 73;
+            try expect(c.vulkan_frame(&server));
+            server.move_ready = null;
+            live.map_id = 73;
+            try expect(c.vulkan_frame(&server));
+            try expect(probe.draws == 1);
+            server.move_perimeter = null;
         }
         try expect(objects.count() == 0);
     }

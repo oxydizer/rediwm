@@ -68,6 +68,7 @@ pub fn add(ctx: @import("context.zig").Context, module: *std.Build.Module, rende
         "scene_graph.h",
         "scene_sector.h",
         "surface_layout.h",
+        "ribbon.h",
     }) |name| archive.addFileInput(b.path(b.fmt("src/{s}", .{name})));
     archive.addFileInput(b.path("src/native/protocols.h"));
     archive.addFileInput(b.path("src/native/layer.h"));
@@ -265,6 +266,7 @@ fn addDesktopTests(b: *std.Build, module: *std.Build.Module, desktop_model: *std
         .{ .name = "test-native-transfer-subscriber", .description = "Exercise shared Files subscription over a private stream", .filters = &.{ "native transfer subscriber", "native transfer panel" } },
         .{ .name = "test-native-menu-slide", .description = "Compare the taskbar menus' placement, tails and slide with Classic's", .filters = &.{"native menu slide"} },
         .{ .name = "test-native-window-menu", .description = "Check the window menu's body with and without a blurred backdrop", .filters = &.{"native window menu"} },
+        .{ .name = "test-native-move-glow", .description = "Exercise native move perimeter geometry and fade", .filters = &.{"native move perimeter"} },
         .{ .name = "test-native-workspaces", .description = "Exercise native workspace indicator and selector", .filters = &.{ "native workspace selector", "native workspace layout controls" } },
     };
     var filters: std.ArrayList([]const u8) = .empty;

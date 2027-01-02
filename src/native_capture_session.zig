@@ -274,6 +274,7 @@ pub const Session = struct {
             @import("native_capture.zig").managedRecorder(client);
         self.active = true;
         c.wl_list_insert(&origin.server.captures, &self.link);
+        @import("native_workspace_drift.zig").notify(origin.server, .retire);
         self.constrain(view.box);
         c.desktop_changed(origin.server);
     }

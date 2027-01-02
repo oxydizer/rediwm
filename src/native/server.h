@@ -8,6 +8,7 @@
 #include "lock.h"
 #include "capture.h"
 #include "desktop.h"
+#include "../ribbon.h"
 #include "../scene_card_projection.h"
 enum row_stage {
     ROW_DRAWN, /* the frame has the last row; on every head */
@@ -77,6 +78,21 @@ struct dock_hooks {
   void (*output_gone)(struct output_head *);
 };
 
+struct move_perimeter {
+  uint64_t map_id, layout;
+  int32_t tree_x, tree_y;
+  struct rediwm_snap box;
+  struct rediwm_ribbon mesh;
+};
+
+struct workspace_smoke {
+  void *context;
+  void (*notify)(void *, bool retire);
+  struct scene_view *owner;
+  pixman_image_t *controls;
+  struct rediwm_ribbon mesh;
+};
+
 struct server {
   struct wl_display *display;
   struct xwm *xwm;
@@ -130,6 +146,10 @@ struct server {
   /* Non-owning feedback handle until renderer teardown, even if rendering is disabled. */
   struct dma_formats *dma_feedback;
   struct desktop *desktop;
+  bool smoke_submitted;
+  bool (*move_ready)(struct server *);
+  const struct move_perimeter *move_perimeter; /* shell-owned, current frame only */
+  const struct workspace_smoke *workspace_smoke; /* borrowed from the shell */
   struct scene_view *guard_view;
   const struct tab_host *tab_host;
   struct scene_view *osd_view; // noninteractive, never a pointer target
@@ -320,6 +340,7 @@ struct update {
 // Scene leaves may belong to a client or to the compositor itself.
 struct scene_view {
   uint64_t image_serial, compared_serial;
+  float smoke_phase; /* zero absent, otherwise 1 + drift angle */
   struct rediwm_snap changed_pixels;
   // The immediate predecessor had a successful owned GLES upload. Evidence
   // only: this does not grant ownership or authorize mutating that texture.

@@ -29,6 +29,15 @@ struct panel_box {
   bool repaint_probe; /* input: provenance enabled */
   bool backdrops; /* input: the renderer can blur what is below the menu */
   struct native_backdrop menu_backdrop;
+  float smoke_speed; /* zero keeps static smoke */
+  bool workspace_smoke; /* input: Vulkan SDR */
+  bool single_head_smoke; /* input: single-head ordinary popup */
+  /* Borrowed only for this panel step, never callable by a client. */
+  void *smoke_context;
+  /* Same raster as the ordinary popup. Coordinates for input stay logical. */
+  bool (*paint_smoke)(void *, uint32_t *, void *, int width, int height, float density);
+  bool panel_material; /* input: eligible GPU panel, outside protected UI */
+  struct native_backdrop panel_backdrop;
   float desktop_gone; /* how far the windows are gone for a peek at the desktop */
   uint32_t repaint_detail; /* opt-in panel-step provenance */
   bool menu_physical_raster; /* opt-in Start/launcher, notifications and capture picker; logical box unchanged */
