@@ -617,7 +617,7 @@ export fn vkCmdBindDescriptorSets(_: Handle, point: u32, layout: Handle, first: 
 }
 export fn vkCmdDraw(_: Handle, vertices: u32, instances: u32, vertex: u32, instance: u32) void {
     if (strip_probe) |*probe| {
-        if (vertices == 6) {
+        if (vertices == 6 or vertices == 10) {
             probe.draws += 1;
             probe.before = probe.quad_count;
             probe.clip = probe.scissor;
@@ -1098,6 +1098,33 @@ test "procedural popup strip inherits damage, uploads once per frame and leaves 
             try expect(c.vulkan_frame(&server));
             try expect(probe.vertex_offset == 0);
             try expect(probe.pipelines == 1 and probe.writes == 2 and probe.draws == 2);
+
+            // Standalone SDR perimeter after one ordinary quad. Exercise
+            // the ribbon ABI separately from the rounded Classic producer.
+            probe.* = .{};
+            var ring: c.struct_rediwm_ribbon = .{
+                .edge = 1, .count = 10, .color = mesh.color, .core_color = mesh.core_color,
+            };
+            const corners = [_][2]f32{ .{ 0, 0 }, .{ 1, 0 }, .{ 1, 1 }, .{ 0, 1 }, .{ 0, 0 } };
+            for (corners, 0..) |p, i| {
+                ring.vertices[2 * i] = .{ 0.25 + p[0] / 2, 0.25 + p[1] / 2, 0, 1 };
+                ring.vertices[2 * i + 1] = .{ p[0], p[1], 1, 1 };
+            }
+            ring.vertices[9][0] = 1;
+            try expect(!replay_popup_strip(&server, &ring, box));
+            ring.vertices[9][0] = 0;
+            const shifted: Box = .{ .x = 6, .y = 3, .width = 12, .height = 10 };
+            try expect(replay_popup_strip(&server, &ring, shifted));
+            try expect(probe.params.mode == 1 and probe.draws == 1 and probe.before == 1);
+            try expect(probe.clip.offset.x == 6 and probe.clip.extent.width == 4);
+            try expect(probe.clip.offset.y == 5 and probe.clip.extent.height == 3);
+            const initial_uploads = probe.uploads;
+            for (ring.vertices[0..ring.count]) |*v| v[3] = 0.25;
+            try expect(replay_popup_strip(&server, &ring, shifted));
+            try std.testing.expectEqualDeep([4]f32{ 3, 2.5, 0, 0.25 }, probe.vertices[0]);
+            try expect(probe.uploads == initial_uploads and probe.draws == 2);
+            try expect(c.vulkan_frame(&server));
+            try expect(probe.draws == 2 and probe.vertex_offset == 0);
 
             // Installed route, with a background, blur, 8x8 selector at
             // 125% and a later ordinary leaf. Keep the tail replay above.

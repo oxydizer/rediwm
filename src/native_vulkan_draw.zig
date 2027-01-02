@@ -179,8 +179,15 @@ const Strip = struct {
 
     fn validate(input: anytype) Fault!void {
         const m = input.mesh;
-        if (input.box.width <= 0 or input.box.height <= 0 or m.edge != 5 or
+        if (input.box.width <= 0 or input.box.height <= 0 or
             m.count < 4 or m.count > 256 or m.count % 2 != 0) return error.Vulkan;
+        // Only the standalone SDR replay has no controls owner. Never
+        // admit a perimeter through the installed workspace layer.
+        if (input.owner == null and m.edge == 1) {
+            if (!@import("native_perimeter.zig").valid(m)) return error.Vulkan;
+            return;
+        }
+        if (m.edge != 5) return error.Vulkan;
         for (m.vertices[0..m.count]) |v| {
             // Geometry.enclose normalizes x/y; popup_material.geometry
             // reserves w = 12 + v. Reject texture and projection branches.
@@ -200,7 +207,7 @@ const Strip = struct {
         const params: Params = .{
             .target = .{ @floatFromInt(frame.box.width), @floatFromInt(frame.box.height) },
             .dst = .{ @floatFromInt(@as(i64, box.x) - frame.box.x), @floatFromInt(@as(i64, box.y) - frame.box.y), width, height },
-            .mode = 5,
+            .mode = @intCast(m.edge),
             .color = m.color,
             .bcolor = m.core_color,
             .fade = m.fade,
@@ -483,7 +490,10 @@ const Frame = struct {
             drawQuad(gpu, &slot.sets);
         }
         if (strip) |effect| {
-            if (effect.owner == null) effect.record(gpu);
+            if (effect.owner == null and effect.clip.extent.width != 0 and effect.clip.extent.height != 0) {
+                c.vkCmdSetScissor(commands, 0, 1, &effect.clip);
+                effect.record(gpu);
+            }
         }
         c.vkCmdEndRenderPass(commands);
     }

@@ -1030,6 +1030,7 @@ test {
     _ = @import("native_config_reload.zig");
     _ = @import("pointer_change.zig");
     _ = @import("native_held_keys.zig");
+    _ = @import("native_move_glow.zig");
     _ = @import("input/console_key.zig");
     _ = @import("input/start_tap.zig");
     _ = @import("native_kms_refusals.zig");
