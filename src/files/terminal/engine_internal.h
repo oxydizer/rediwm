@@ -6,7 +6,9 @@
 #include <sys/types.h>
 #include <vterm.h>
 
-enum { HISTORY_LINES=4096, HISTORY_BYTES=8*1024*1024, OUTPUT_BYTES=1024*1024, GRID_MAX=512 };
+enum { HISTORY_LINES=4096, HISTORY_BYTES=8*1024*1024, GRID_MAX=512 };
+/* One full app-kit clipboard transfer, plus queued keys and replies. */
+enum { PASTE_BYTES=1024*1024, PASTE_MARKERS=12, OUTPUT_BYTES=PASTE_BYTES+PASTE_MARKERS+64*1024 };
 enum { LINK_SLOTS=4096 };
 /* Kitty keyboard flags per screen: a base entry and up to 15 pushed ones. */
 enum { KEY_STACK=16 };

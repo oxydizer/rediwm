@@ -173,14 +173,14 @@ def engine_tests(tmp, home):
         e.wait(lambda: e.status().jobs > 0 and e.status().flags == 1, 'background jobs reported')
         # A raw reader exercises queued writes, EAGAIN and partial PTY writes.
         ready, pasted = home / 'paste-ready', home / 'pasted'
+        payload = b'x' * (1024 * 1024)
         script = ('import os,termios,tty; old=termios.tcgetattr(0); tty.setraw(0); '
                   f'open({str(ready)!r},"w").close(); '
                   f'f=open({str(pasted)!r},"wb"); '
-                  'left=200000\ntry:\n while left:\n  b=os.read(0,min(left,8192)); f.write(b); left-=len(b)\n'
+                  f'left={len(payload)}\ntry:\n while left:\n  b=os.read(0,min(left,8192)); f.write(b); left-=len(b)\n'
                   'finally:\n f.close(); termios.tcsetattr(0,termios.TCSANOW,old)')
         e.send('python3 -c ' + shlex.quote(script) + '\n')
         e.wait(lambda: ready.exists(), 'raw reader ready')
-        payload = b'x' * 200000
         assert lib.ft_paste(e.handle, payload, len(payload))
         e.wait(lambda: pasted.exists() and pasted.stat().st_size == len(payload), 'partial writes preserve paste', timeout=10)
         assert pasted.read_bytes() == payload

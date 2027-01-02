@@ -339,7 +339,13 @@ test "terminal encodes controls, application cursors, bracketed paste and mouse 
     const large = try std.testing.allocator.alloc(u8, 1024 * 1024);
     defer std.testing.allocator.free(large);
     @memset(large, 'x');
+    tc.ft_key(t, c.XKB_KEY_a, "a", 1, 0);
+    try std.testing.expect(tc.ft_paste(t, large.ptr, large.len));
     try std.testing.expect(!tc.ft_paste(t, large.ptr, large.len));
+    try std.testing.expectEqualStrings("a\x1b[200~", bytes[0..tc.ft_take_output(t, &bytes, 7)]);
+    try std.testing.expectEqual(large.len, tc.ft_take_output(t, large.ptr, large.len));
+    try std.testing.expect(std.mem.allEqual(u8, large, 'x'));
+    try std.testing.expectEqualStrings("\x1b[201~", bytes[0..tc.ft_take_output(t, &bytes, bytes.len)]);
     try std.testing.expectEqual(@as(usize, 0), tc.ft_take_output(t, &bytes, bytes.len));
 }
 test "terminal sessions and palette defaults remain independent" {

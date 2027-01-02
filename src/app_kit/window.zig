@@ -43,6 +43,7 @@
 //!   pasteText(*App, []const u8) for a plain-text clipboard, with fields
 //!   clipboard_revision: u64 (bump it to publish clipboardText(*App) []const u8)
 //!   and paste_requested: bool (set it to get the selection in pasteText);
+//!   optional pasteFailed(*App, primary: bool) for failed or oversized transfers,
 //!   primarySelectionText(*App, Allocator) ![]u8 and pastePrimary(*App, []const u8)
 //!   for primary selection. Pointer handlers set primary_copy_requested or
 //!   primary_paste_requested to publish or paste with that input event;
@@ -585,7 +586,11 @@ pub fn Host(comptime App: type) type {
             if (self.app.paste_requested) {
                 self.app.paste_requested = false;
                 self.selections.paste_target = self;
-                if (self.selections.clipboard.paste() catch null) |own| self.app.pasteText(own);
+                if (self.selections.clipboard.paste() catch blk: {
+                    if (@hasDecl(App, "pasteFailed")) self.app.pasteFailed(false);
+                    self.selections.paste_target = null;
+                    break :blk null;
+                }) |own| self.app.pasteText(own);
             }
         }
 
@@ -602,7 +607,11 @@ pub fn Host(comptime App: type) type {
             if (self.app.primary_paste_requested) {
                 self.app.primary_paste_requested = false;
                 self.selections.primary_target = self;
-                if (self.selections.primary.paste() catch null) |own| self.app.pastePrimary(own);
+                if (self.selections.primary.paste() catch blk: {
+                    if (@hasDecl(App, "pasteFailed")) self.app.pasteFailed(true);
+                    self.selections.primary_target = null;
+                    break :blk null;
+                }) |own| self.app.pastePrimary(own);
             }
         }
 

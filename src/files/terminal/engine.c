@@ -625,7 +625,9 @@ void ft_key(FT *t, uint32_t sym, const char *text, size_t len, int modifiers) {
 }
 bool ft_paste(FT *t, const char *bytes, size_t len) {
     if (!t->vt) return false;
-    if (len>OUTPUT_BYTES-t->out_len-((OUTPUT_BYTES-t->out_len)>=16 ? 16 : 0) || OUTPUT_BYTES-t->out_len<16) return false;
+    /* Reserve both bracket markers before enqueuing anything. flush_output
+     * drains the FIFO over multiple POLLOUT events, even on a slow PTY. */
+    if (len>PASTE_BYTES || len+PASTE_MARKERS>OUTPUT_BYTES-t->out_len) return false;
     if (t->offset) mark_all(t);
     t->offset=0; t->changed=true;
     vterm_keyboard_start_paste(t->vt);

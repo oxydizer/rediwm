@@ -181,15 +181,20 @@ fn Channel(comptime primary: bool) type {
         /// Moves transfers along; returns a paste that completed. Failed, oversized
         /// and late transfers are dropped.
         pub fn dispatch(self: *Self) ?Received {
+            return self.dispatchChecked() catch null;
+        }
+
+        pub fn dispatchChecked(self: *Self) !?Received {
             var result: ?Received = null;
+            var failed = false;
             if (self.receive) |*receive| {
                 const done = now() - receive.started >= timeout_ms or (readChunk(receive) catch blk: {
-                    receive.bytes.clearRetainingCapacity();
+                    failed = true;
                     break :blk true;
                 });
                 if (done) {
-                    // A late or failed paste ends empty and is not delivered.
-                    if (receive.bytes.items.len > 0 and now() - receive.started < timeout_ms) {
+                    failed = failed or now() - receive.started >= timeout_ms;
+                    if (!failed and receive.bytes.items.len > 0) {
                         result = .{ .bytes = receive.bytes };
                         receive.bytes = .empty;
                     }
@@ -205,6 +210,7 @@ fn Channel(comptime primary: bool) type {
                     endSend(&ended);
                 } else i += 1;
             }
+            if (failed) return error.PasteFailed;
             return result;
         }
 

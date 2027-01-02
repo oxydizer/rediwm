@@ -138,6 +138,8 @@ pub const App = struct {
     osc52_copy: bool = false,
     osc52: osc52.Copy = .{},
     paste_tab: ?u32 = null,
+    paste_notice: ?[]const u8 = null,
+    paste_deadline: ?i64 = null,
     drop_revision: u64 = 0,
     repeat_tab: ?u32 = null,
     selection_drag: selection_input.Drag = .{},
@@ -238,6 +240,8 @@ pub const App = struct {
 
     /// Release the old PTY's pointer grab and focus before changing selection.
     pub fn leaveTab(self: *App) void {
+        self.paste_notice = null;
+        self.paste_deadline = null;
         self.invalidateComposition();
         self.cancelDrag();
         self.drop_revision +%= 1;
@@ -542,18 +546,25 @@ pub const App = struct {
         self.primary_paste_tab = null;
         if (self.focused) _ = self.pasteIntoTab(target, bytes);
     }
+    pub const pasteFailed = sessions.pasteFailed;
+
     fn pasteIntoTab(self: *App, target: ?u32, bytes: []const u8) bool {
         const tab = self.inputTab() orelse return false;
         if (tab.id != target) return false;
         const session = tab.session orelse return false;
         if (!tc.ft_running(session)) return false;
         // Bracketed paste; control bytes and ESC are dropped by the engine.
-        const accepted = tc.ft_paste(session, bytes.ptr, bytes.len);
+        if (!tc.ft_paste(session, bytes.ptr, bytes.len)) {
+            sessions.warnPaste(self, @import("i18n").tr("Terminal paste exceeds the available input queue"));
+            return false;
+        }
+        self.paste_notice = null;
+        self.paste_deadline = null;
         busy.input(self);
         self.selection_drag.cancel();
         tab.selection = null;
         self.dirty = true;
-        return accepted;
+        return true;
     }
 
     fn dropTab(self: *App) ?*sessions.Tab {
@@ -708,6 +719,7 @@ pub const App = struct {
     fn message(self: *App) ?[]const u8 {
         const tab = self.current() orelse return self.failure;
         if (tab.failure) |text| return text;
+        if (self.paste_notice) |text| return text;
         const session = tab.session orelse return null;
         return if (tc.ft_error(session)) |text| std.mem.span(text) else null;
     }
@@ -752,6 +764,9 @@ pub const App = struct {
         hints.paint(self, cr);
         self.renderFind(cr);
         if (self.message()) |text| {
+            shell.setSource(cr, colors.background);
+            shell.pixelRect(cr, 0, self.gridTop(), @floatFromInt(self.w), 16 + 2 * shell.textSize());
+            c.cairo_fill(cr);
             shell.setSource(cr, colors.foreground);
             shell.drawText(cr, text, pad + 8, self.gridTop() + 8 + shell.textSize(), shell.textSize(), true);
         }

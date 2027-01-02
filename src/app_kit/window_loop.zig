@@ -86,7 +86,11 @@ pub fn run(comptime App: type, comptime Client: type, app: *App, init: std.proce
         if (events & (c.POLLERR | c.POLLHUP) != 0) return error.DisplayFailed;
 
         // A finished paste lands before input that arrived with it.
-        if (selections.clipboard.dispatch()) |value| {
+        if (selections.clipboard.dispatchChecked() catch blk: {
+            if (@hasDecl(App, "pasteFailed")) if (selections.paste_target) |target| target.app.pasteFailed(false);
+            selections.paste_target = null;
+            break :blk null;
+        }) |value| {
             var received = value;
             defer received.deinit();
             if (Client.has_clipboard) if (selections.paste_target) |target| {
@@ -95,7 +99,11 @@ pub fn run(comptime App: type, comptime Client: type, app: *App, init: std.proce
             selections.paste_target = null;
         }
         if (display.dispatchPending() != .SUCCESS) return error.DisplayFailed;
-        if (Client.has_primary) if (selections.primary.dispatch()) |value| {
+        if (Client.has_primary) if (selections.primary.dispatchChecked() catch blk: {
+            if (@hasDecl(App, "pasteFailed")) if (selections.primary_target) |target| target.app.pasteFailed(true);
+            selections.primary_target = null;
+            break :blk null;
+        }) |value| {
             var received = value;
             defer received.deinit();
             if (selections.primary_target) |target| target.app.pastePrimary(received.bytes.items);
