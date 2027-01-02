@@ -14,6 +14,7 @@ const a = std.heap.c_allocator;
 const icons = @import("../icon_service.zig");
 const applications = @import("../start_menu/applications.zig");
 const Bar = @This();
+const material = @import("../effects/popup_material.zig");
 pub const start_id = std.math.maxInt(u64);
 pub const capture_id = start_id - 1;
 pub const notice_id = start_id - 2;
@@ -105,6 +106,10 @@ scratch: std.ArrayList(u32) = .empty,
 strings: std.heap.ArenaAllocator = .init(a),
 revision: ?u64 = null,
 dirty: bool = true,
+configured_material: ?material.Look = null,
+configured_popup: ?material.Look = null,
+popup_backdrop: native.struct_native_backdrop = .{},
+active_material: ?material.Look = null,
 hover: u64 = 0,
 pressed: u64 = 0,
 /// A held chip. It clicks unless the pointer traveled; then it moves.
@@ -170,6 +175,7 @@ pub fn init(self: *Bar, io: std.Io, env: std.process.Environ, prefs: ?*const con
 /// The taskbar's part of the config, at the start and after each save.
 pub fn applyPreferences(self: *Bar, loaded: *const config.loader.Config) void {
     ui.anim.applySettings(loaded.animations);
+    self.configureMaterial(loaded.compositor);
     self.sections = loaded.compositor.taskbar_items;
     self.position = loaded.compositor.taskbar_position;
     self.alignment = loaded.compositor.taskbar_alignment;
@@ -561,6 +567,7 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
         self.dirty = true;
     }
     if (self.window_menu.open and !self.window_menu.valid(server)) self.dismiss();
+    self.syncMaterial(result.panel_material);
     if (self.window_menu.open and self.window_menu.frosted != result.backdrops) {
         self.window_menu.frosted = result.backdrops;
         self.dirty = true;
@@ -619,6 +626,7 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
         self.dirty = true;
     }
     if (self.dirty) self.arrange();
+    self.syncPopup(result.panel_material);
     result.* = .{ .x = self.box.x, .y = self.box.y, .width = self.box.width, .height = self.box.height, .work_x = self.work.x, .work_y = self.work.y, .work_width = self.work.width, .work_height = self.work.height, .desktop_gone = gone };
     const tip = if (self.activeMenu() == .start) self.start.tip else Box{};
     const frame = self.slide.step(self.activeMenu(), self.menuBox(), tip, self.menuBox().width > 0, self.position, ui.anim.nowMs(), delay);
@@ -636,9 +644,64 @@ pub fn step(self: *Bar, server: *anyopaque, width: i32, height: i32, revision: u
     result.menu_width = menu.width;
     result.menu_height = menu.height;
     result.menu_physical_raster = self.menuPhysicalRaster();
-    if (self.activeMenu() == .window_menu) result.menu_backdrop = self.window_menu.backdrop();
+    result.menu_backdrop = if (self.activeMenu() == .window_menu) self.window_menu.backdrop() else self.popup_backdrop;
+    result.panel_backdrop = self.panelBackdrop();
     result.repaint_detail = detail;
     return self.dirty;
+}
+
+fn configureMaterial(self: *Bar, prefs: config.loader.CompositorConfig) void {
+    self.configured_material = material.resolveTaskbar(prefs, true);
+    // Disabling motion alone would still select a static smoke mesh.
+    self.configured_popup = if (prefs.popup_material == .smoke) null else material.resolve(prefs, true, false);
+}
+
+// Only single rounded bodies. Tails, retained slides, the fixed window menu,
+// picker and notification previews have separate background ownership.
+fn syncPopup(self: *Bar, available: bool) void {
+    const menu = self.activeMenu();
+    const look = if (available and !self.capturing and !self.picker.retiring) self.configured_popup else null;
+    const tint = if (look) |style| style.tint else null;
+    var next: native.struct_native_backdrop = .{};
+    inline for (.{ Menu.workspace_menu, Menu.sources, Menu.notices }) |kind| {
+        const popup = &@field(self, @tagName(kind));
+        const selected = menu == kind and popup.box.width > 0 and popup.box.height > 0;
+        const wanted = if (selected) tint else null;
+        if (popup.material_tint != wanted) {
+            popup.material_tint = wanted;
+            self.dirty = true;
+        }
+        if (selected) {
+            if (look) |style| {
+                if (style.blur > 0) {
+                    const palette = ui.theme.shellPalette();
+                    const radius = if (kind == .sources) palette.calendar_radius else palette.popup_radius;
+                    next = .{ .sigma = style.blur, .saturation = material.blur_saturation, .radius = radius * popup.factor };
+                }
+            }
+        }
+    }
+    if (!std.meta.eql(next, self.popup_backdrop)) {
+        self.popup_backdrop = next;
+        self.dirty = true;
+    }
+}
+
+fn syncMaterial(self: *Bar, available: bool) void {
+    const wanted = if (available) self.configured_material else null;
+    if (std.meta.eql(wanted, self.active_material)) return;
+    self.active_material = wanted;
+    self.dirty = true;
+}
+
+fn panelBackdrop(self: *const Bar) native.struct_native_backdrop {
+    const look = self.active_material orelse return .{};
+    if (look.blur <= 0) return .{};
+    return .{
+        .sigma = look.blur,
+        .saturation = material.blur_saturation,
+        .radius = @import("shape.zig").effectiveRadius(ui.theme.global.taskbar_radius, @min(self.box.width, self.box.height)),
+    };
 }
 
 const bar_paint = @import("native_bar_paint.zig");
@@ -659,4 +722,138 @@ pub const snapshot = bar_inspection.snapshot;
 
 test {
     _ = @import("native_tests.zig");
+}
+
+test "native taskbar raster frost follows Classic and retires on capability loss" {
+    var bar: Bar = .{ .box = .{ .width = 64, .height = 24 }, .dirty = false };
+    var prefs: config.loader.CompositorConfig = .{};
+    bar.configureMaterial(prefs);
+    bar.syncMaterial(true);
+    try std.testing.expect(!bar.dirty and bar.active_material == null);
+    prefs.taskbar_material_enabled = true;
+    prefs.taskbar_material = .frosted;
+    prefs.taskbar_material_intensity = 0.5;
+    bar.configureMaterial(prefs);
+    bar.syncMaterial(false);
+    try std.testing.expect(!bar.dirty and bar.panelBackdrop().sigma == 0);
+    bar.syncMaterial(true);
+    const look = material.resolveTaskbar(prefs, true).?;
+    try std.testing.expect(bar.dirty and bar.panelBackdrop().sigma == look.blur);
+    try std.testing.expectEqual(material.blur_saturation, bar.panelBackdrop().saturation);
+    var strip: StripPaint = .{
+        .look = .{ .width = 64, .height = 24, .radius = 4, .outline = 1, .flush = false, .top = false },
+        .start = .{}, .logo = null, .sample = .{ .hover = 0, .open_amt = 0 },
+        .capture = .{}, .capture_hover = 0, .capture_press = 1,
+        .tint = bar.active_material.?.tint,
+    };
+    var pixels: [64 * 24]u32 = undefined;
+    strip.render(&pixels, 64, 24, true);
+    var expected = @import("types.zig").Color.bar_fill();
+    expected.a = look.tint;
+    try std.testing.expectEqual(expected.argb(), pixels[12 * 64 + 32]);
+    try std.testing.expectEqual(@as(u32, 0), pixels[0]);
+    bar.dirty = false;
+    bar.syncMaterial(true);
+    try std.testing.expect(!bar.dirty);
+    bar.syncMaterial(false);
+    try std.testing.expect(bar.dirty and bar.active_material == null and bar.panelBackdrop().sigma == 0);
+    strip.tint = null;
+    strip.render(&pixels, 64, 24, true);
+    try std.testing.expectEqual(@import("types.zig").Color.bar_fill().argb(), pixels[12 * 64 + 32]);
+
+    // Reload clear without changing layout. Keep the foreground and outline,
+    // omit the strip fill entirely and never schedule a blur for clear.
+    prefs.taskbar_material = .clear;
+    bar.configureMaterial(prefs);
+    bar.dirty = false;
+    bar.syncMaterial(true);
+    try std.testing.expect(bar.dirty and bar.active_material.?.tint == 0);
+    try std.testing.expectEqualDeep(native.struct_native_backdrop{}, bar.panelBackdrop());
+    strip.tint = bar.active_material.?.tint;
+    strip.look.flush = true;
+    strip.look.radius = 0;
+    strip.render(&pixels, 64, 24, true);
+    try std.testing.expectEqual(@as(u32, 0), pixels[12 * 64 + 32]);
+    try std.testing.expectEqual(@import("types.zig").Color.outline().argb(), pixels[32]);
+    bar.syncMaterial(false);
+    try std.testing.expect(bar.active_material == null);
+}
+
+test "native taskbar raster follows the linked GPU backdrop capability" {
+    const scene = @import("native_scene");
+    const backdrop = @import("../native_backdrop.zig");
+    var server: scene.struct_server = .{};
+    try std.testing.expect(!backdrop.backdrop_supported(&server));
+    try std.testing.expectEqual(!std.mem.eql(u8, @import("native_options").renderer_name, "pixman"), @hasDecl(scene, "gpu_backdrops"));
+    if (comptime @hasDecl(scene, "gpu_backdrops")) {
+        // Only the real adapter's capability flags are consulted here.
+        const Adapter = if (@import("native_options").vulkan) @import("../native_vulkan.zig") else @import("../native_gles.zig");
+        var graphics: Adapter.Graphics = .{};
+        server.graphics = @ptrCast(&graphics);
+        const head = &server.heads[0];
+        head.box.width = 800;
+        head.pixels.width = 1000;
+        var bar: Bar = .{ .box = .{ .width = 800, .height = 48 } };
+        bar.configureMaterial(.{ .taskbar_material_enabled = true, .taskbar_material = .frosted, .taskbar_material_intensity = 0.5 });
+        bar.syncMaterial(backdrop.backdrop_supported(&server));
+        const logical = bar.panelBackdrop();
+        try std.testing.expectEqual(@as(f32, 20), backdrop.physical(&server, logical, head).sigma);
+        graphics.blur_failed = true;
+        try std.testing.expectEqual(@as(f32, 0), backdrop.physical(&server, logical, head).sigma);
+        bar.dirty = false;
+        bar.syncMaterial(backdrop.backdrop_supported(&server));
+        try std.testing.expect(bar.dirty and bar.active_material == null);
+        graphics.blur_failed = false;
+        graphics.disabled = true;
+        try std.testing.expect(!backdrop.backdrop_supported(&server));
+    }
+}
+
+test "native taskbar raster popup material reload, exclusion and unchanged frame" {
+    const t = std.testing;
+    var bar: Bar = .{};
+    bar.workspace_menu.show(.{ .enabled = true, .current = 1, .existing = 1 });
+    bar.workspace_menu.layout(.{ .width = 600, .height = 450 }, .{ .x = 32, .y = 450, .width = 28, .height = 32 }, .{ .enabled = true, .current = 1, .existing = 1 });
+    const box = bar.workspace_menu.box;
+    const pixels = try t.allocator.alloc(u32, @intCast(box.width * box.height));
+    defer t.allocator.free(pixels);
+    const margin = pixels.len / 2 + 4;
+    var prefs: config.loader.CompositorConfig = .{ .popup_material_enabled = true, .popup_material = .frosted, .popup_material_intensity = 0.5 };
+    bar.configureMaterial(prefs);
+    bar.syncPopup(false);
+    try t.expect(bar.menuPaint(pixels.ptr));
+    const original = pixels[margin];
+    try t.expect(bar.popup_backdrop.sigma == 0 and bar.workspace_menu.material_tint == null);
+    bar.dirty = false;
+    bar.syncPopup(true);
+    const style = material.resolve(prefs, true, false).?;
+    try t.expect(bar.dirty and bar.popup_backdrop.sigma == style.blur);
+    try t.expectEqual(ui.theme.shellPalette().popup_radius * bar.workspace_menu.factor, bar.popup_backdrop.radius);
+    try t.expect(bar.menuPaint(pixels.ptr));
+    const alpha: f32 = @floatFromInt(pixels[margin] >> 24);
+    try t.expect(@abs(alpha - 255 * style.tint) <= 1);
+    bar.dirty = false;
+    bar.syncPopup(true);
+    try t.expect(!bar.dirty);
+    bar.syncPopup(false);
+    try t.expect(bar.dirty and bar.popup_backdrop.sigma == 0 and bar.menuPaint(pixels.ptr));
+    try t.expectEqual(original, pixels[margin]);
+    prefs.popup_material = .clear;
+    bar.configureMaterial(prefs);
+    bar.syncPopup(true);
+    try t.expect(bar.popup_backdrop.sigma == 0 and bar.menuPaint(pixels.ptr));
+    try t.expectEqual(@as(u32, 0), pixels[margin]);
+    bar.capturing = true;
+    bar.syncPopup(true);
+    try t.expect(bar.workspace_menu.material_tint == null);
+    bar.capturing = false;
+    bar.window_menu.open = true;
+    bar.syncPopup(true);
+    try t.expect(bar.workspace_menu.material_tint == null);
+    bar.window_menu.open = false;
+    prefs.popup_material = .smoke;
+    bar.configureMaterial(prefs);
+    bar.syncPopup(true);
+    try t.expect(bar.popup_backdrop.sigma == 0 and bar.menuPaint(pixels.ptr));
+    try t.expectEqual(original, pixels[margin]);
 }

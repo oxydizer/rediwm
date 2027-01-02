@@ -21,6 +21,7 @@ countdown_painted_ms: i64 = 0,
 open: bool = false,
 box: Box = .{},
 factor: f32 = 1,
+material_tint: ?f32 = null,
 height: f32 = 0,
 footer_height: f32 = panel.footer,
 list_top: f32 = panel.header,
@@ -387,8 +388,7 @@ pub fn paintAtScale(self: *Popup, ptr: [*c]u32, width: i32, height: i32, density
     @memset(pixels, 0);
     var renderer = ui.paint.Renderer.init(pixels, width, height, scale);
     var colors = ui.theme.shellPalette();
-    // Native currently has no popup backdrop filter. Use the existing
-    // popup/window token instead of a nearly transparent glass surface.
+    // Standalone notification previews keep their conventional background.
     if (!self.open and colors.notification_bg == null) colors.notification_bg = colors.popup_bg orelse colors.window_bg;
     renderer.palette = colors;
     self.hit_count = 0;
@@ -402,7 +402,9 @@ pub fn paintAtScale(self: *Popup, ptr: [*c]u32, width: i32, height: i32, density
     if (self.open) {
         self.kinetic_painted_opening = self.kinetic_opening;
         self.kinetic_painted_geometry = self.kinetic_geometry;
-        renderer.fillRect(0, 0, panel.width, self.height, .{ .color = colors.popup_bg orelse colors.window_bg, .radius = colors.popup_radius });
+        var background = colors.popup_bg orelse colors.window_bg;
+        if (self.material_tint) |alpha| background[3] = alpha;
+        renderer.fillRect(0, 0, panel.width, self.height, .{ .color = background, .radius = colors.popup_radius });
         view.paintHeader(self, &renderer);
         renderer.clip = self.listClip();
         view.paintListFor(self, &renderer, self.manager, scale);

@@ -59,6 +59,7 @@ pub const Graphics = struct {
     linear_pass: c.VkRenderPass = null,
     hdr_pass: c.VkRenderPass = null,
     pipeline: c.VkPipeline = null,
+    popup_strip: c.VkPipeline = null,
     converted: c.VkPipeline = null,
     linear: c.VkPipeline = null,
     linear_color: c.VkPipeline = null,
@@ -406,6 +407,7 @@ fn destroyDevice(gpu: *Graphics, device: c.VkDevice) void {
     gpu.fp16.drop(device);
     for (&gpu.blurs) |*blur| blur.drop(device);
     for ([_]c.VkPipeline{ gpu.linear, gpu.linear_color, gpu.encode }) |pipeline| c.vkDestroyPipeline(device, pipeline, null);
+    if (gpu.popup_strip != null) c.vkDestroyPipeline(device, gpu.popup_strip, null);
     for (gpu.sectors) |pipeline| if (pipeline != null) c.vkDestroyPipeline(device, pipeline, null);
     for ([_]c.VkRenderPass{ gpu.linear_pass, gpu.hdr_pass }) |pass| c.vkDestroyRenderPass(device, pass, null);
     c.vkDestroyDescriptorPool(device, gpu.descriptors, null);

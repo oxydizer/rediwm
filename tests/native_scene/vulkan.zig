@@ -458,6 +458,12 @@ export fn vkUpdateDescriptorSets(_: Handle, count: u32, writes: [*]const c.VkWri
             walk(buffer);
             // Uniforms are complete before their set is written.
             mixBytes(buffer.offset, buffer.range);
+            if (strip_probe) |*probe| {
+                if (buffer.range == @sizeOf(c.struct_ribbon_uniforms)) {
+                    probe.writes += 1;
+                    @memcpy(std.mem.asBytes(&probe.params), staging[@intCast(buffer.offset)..][0..@sizeOf(c.struct_ribbon_uniforms)]);
+                }
+            }
             if (sector_probe) |*probe| {
                 if (buffer.range == @sizeOf(c.struct_shaped_uniforms)) {
                     probe.writes += 1;
@@ -475,6 +481,9 @@ export fn vkCreateGraphicsPipelines(_: Handle, cache: Handle, count: u32, info: 
     for (info.pStages[0..info.stageCount]) |stage| {
         known(.module, stage.module);
         walk(stage);
+    }
+    if (strip_probe) |*probe| {
+        if (info.pVertexInputState.*.pVertexBindingDescriptions[0].stride == 16) probe.pipelines += 1;
     }
     walk(info.pVertexInputState.*.pVertexBindingDescriptions[0]);
     walk(info.pVertexInputState.*.pVertexAttributeDescriptions[0]);
@@ -577,11 +586,19 @@ export fn vkCmdSetViewport(_: Handle, first: u32, count: u32, viewport: *const c
 }
 export fn vkCmdSetScissor(_: Handle, first: u32, count: u32, area: *const c.VkRect2D) void {
     log(.command, .{ first, count });
+    if (strip_probe) |*probe| probe.scissor = area.*;
     walk(area.*);
 }
 export fn vkCmdBindVertexBuffers(_: Handle, first: u32, count: u32, buffers: [*]const Handle, offsets: [*]const u64) void {
     known(.buffer, buffers[0]);
     log(.command, .{ first, count, offsets[0] });
+    if (strip_probe) |*probe| {
+        probe.vertex_offset = offsets[0];
+        if (offsets[0] != 0) {
+            const offset: usize = @intCast(offsets[0]);
+            @memcpy(std.mem.asBytes(&probe.vertices), staging[offset..][0..@sizeOf(@TypeOf(probe.vertices))]);
+        }
+    }
     mixBytes(offsets[0], 32);
 }
 export fn vkCmdBindPipeline(_: Handle, point: u32, pipeline: Handle) void {
@@ -593,6 +610,9 @@ export fn vkCmdBindDescriptorSets(_: Handle, point: u32, layout: Handle, first: 
     log(.command, .{ point, first, count, dynamic, number(sets[0]), number(sets[1]) });
 }
 export fn vkCmdDraw(_: Handle, vertices: u32, instances: u32, vertex: u32, instance: u32) void {
+    if (strip_probe) |*probe| {
+        if (vertices == 6) probe.draws += 1;
+    }
     log(.command, .{ vertices, instances, vertex, instance });
 }
 fn mixBytes(offset: u64, length: u64) void {
@@ -974,6 +994,89 @@ test "polar preview records full rotated crop, border and isolated filtering in 
             try expect(c.vulkan_frame(&server));
             try expect(probe.bound == nearest);
             try expect(probe.writes == @as(usize, @intFromBool(linear)) + 6);
+        }
+        try expect(objects.count() == 0);
+    }
+}
+
+extern fn replay_popup_strip(server: *Server, mesh: *const c.struct_rediwm_ribbon, box: Box) bool;
+var strip_probe: ?struct {
+    vertex_offset: u64 = 0,
+    pipelines: usize = 0,
+    writes: usize = 0,
+    draws: usize = 0,
+    params: c.struct_ribbon_uniforms = .{},
+    scissor: c.VkRect2D = .{},
+    vertices: [6][4]f32 = @splat(@splat(0)),
+} = null;
+
+test "procedural popup strip inherits damage, uploads once per frame and leaves the next quad alone" {
+    objects = .empty;
+    defer objects.deinit(std.testing.allocator);
+    defer strip_probe = null;
+    trace.reset();
+    prng = .init(5491);
+    {
+        configure();
+        _ = unsetenv("REDIWM_RENDER_DRM_DEVICE");
+        trouble = 1_000_000_000;
+        physical_count = 1;
+        physicals[0] = .{
+            .version = c.VK_API_VERSION_1_1,
+            .features = 0xffff,
+            .families = 1, .graphics = 0, .missing = 99, .render = false, .semaphores = 3,
+        };
+        strip_probe = .{};
+        var server: Server = .{};
+        server.output = c.pixman_image_create_bits(c.PIXMAN_x8r8g8b8, 16, 16, null, 0).?;
+        defer _ = c.pixman_image_unref(server.output);
+        server.damage = full_frame(&server);
+        server.graphics = c.vulkan_start(&server) orelse return error.NoDevice;
+        {
+            defer c.vulkan_finish(server.graphics);
+            var buffer: c.struct_rediwm_buffer = .{ .image = c.pixman_image_create_bits(c.PIXMAN_a8r8g8b8, 8, 8, null, 0).? };
+            defer _ = c.pixman_image_unref(buffer.image);
+            var view: c.struct_scene_view = .{ .buffer = &buffer };
+            view.item.width = 16;
+            view.item.height = 16;
+            view.item.content.opacity = 1;
+            var draw: c.struct_scene_draw = .{
+                .view = &view, .target = server.damage,
+                .source = .{ .width = 16, .height = 16, .dest_width = 16, .dest_height = 16 },
+            };
+            server.draws = .{ .data = &draw, .size = @sizeOf(c.struct_scene_draw), .alloc = @sizeOf(c.struct_scene_draw) };
+            server.damage = .{ .x = 4, .y = 5, .width = 6, .height = 3 };
+            const box: Box = .{ .x = 2, .y = 3, .width = 12, .height = 10 };
+            var mesh: c.struct_rediwm_ribbon = .{
+                .edge = 5, .count = 6, .color = .{ 1, 0, 0, 0.1 }, .core_color = .{ 0, 1, 0, 0.5 }, .fade = .{ 0.75, 0 },
+            };
+            for (0..3) |row| {
+                const v = @as(f32, @floatFromInt(row)) / 2;
+                mesh.vertices[row * 2] = .{ 0, v, 0, 12 + v };
+                mesh.vertices[row * 2 + 1] = .{ 1, v, 1, 12 + v };
+            }
+            const probe = &strip_probe.?;
+            try expect(replay_popup_strip(&server, &mesh, box));
+            try expect(probe.scissor.offset.x == 4 and probe.scissor.offset.y == 5);
+            try expect(probe.scissor.extent.width == 6 and probe.scissor.extent.height == 3);
+            try expect(probe.params.mode == 5 and probe.params.bcolor[3] == 0.5);
+            try std.testing.expectEqualDeep([4]f32{ 2, 3, 12, 10 }, probe.params.dst);
+            try std.testing.expectEqualDeep([4]f32{ 12, 5, 1, 12.5 }, probe.vertices[3]);
+            mesh.fade[1] = 0.25;
+            try expect(replay_popup_strip(&server, &mesh, box));
+            try expect(probe.params.fade[1] == 0.25);
+            try expect(probe.vertex_offset != 0);
+            mesh.vertices[0][3] = 11;
+            try expect(!replay_popup_strip(&server, &mesh, box));
+            mesh.vertices[0][3] = 12;
+            mesh.count = 257;
+            try expect(!replay_popup_strip(&server, &mesh, box));
+            mesh.count = 6;
+            mesh.edge = 2;
+            try expect(!replay_popup_strip(&server, &mesh, box));
+            try expect(c.vulkan_frame(&server));
+            try expect(probe.vertex_offset == 0);
+            try expect(probe.pipelines == 1 and probe.writes == 2 and probe.draws == 2);
         }
         try expect(objects.count() == 0);
     }
